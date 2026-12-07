@@ -145,6 +145,7 @@ class LiveMuxer:
         size: tuple[int, int] = (0, 0),
         rotation: float = 0,
         codec: str = "h264",
+        subtitles: tuple[Path, float | None] | None = None,
     ):
         self.src, self.dst, self.live_dir = Path(src), Path(dst), Path(live_dir) if live_dir else None
         self.ffmpeg, self.rotation = ffmpeg, rotation
@@ -157,6 +158,25 @@ class LiveMuxer:
             (n, d), (w, h) = sar, size
             stamp = ["-bsf:v", f"{stamp[1]},{codec}_metadata=sample_aspect_ratio={n}/{d}", "-aspect", f"{w * n}:{h * d}"]
         self.cut = cut = ["-t", f"{duration_s:.3f}"]
+        self.subtitle_input: list[str] = []
+        self.subtitle_output: list[str] = []
+        if subtitles is not None:
+            source, start = subtitles
+            subtitle_index = 1
+            if start or source.resolve() != self.src.resolve():
+                subtitle_index = 2
+                offset = ["-itsoffset", f"{-start:.3f}"] if start else []
+                self.subtitle_input = [*offset, *cut, "-i", str(source)]
+            self.subtitle_output = ["-map", f"{subtitle_index}:s?", "-disposition:s", "+0"]
+            if start is not None:
+                # Read from the start so a cue already on screen at the cut can be retained.
+                end = f"{duration_s:.3f}/TB"
+                trim = f"duration=max(0\\,min(PTS+DURATION\\,{end})-max(0\\,PTS))"
+                bsf = f"setts={trim}"
+                if start:
+                    bsf = ("noise=drop=lt(pts\\,0)*lte(pts+duration\\,0),"
+                           f"setts=pts=max(0\\,PTS):dts=max(0\\,DTS):{trim}")
+                self.subtitle_output += ["-bsf:s", bsf]
         self.video_only = None if self.live_dir else partial_path(self.dst)
         if self.video_only:
             self.final = ["-bsf:v", f"{codec}_metadata=sample_aspect_ratio={sar[0]}/{sar[1]}", "-aspect",
@@ -166,7 +186,7 @@ class LiveMuxer:
             self.growing = GrowingMp4(self.src, self.video_only, fps, duration_s, codec)
             self.stdin = self.growing.stdin
             return
-        cmd += ["-framerate", rate, "-f", codec, "-i", "pipe:0", *cut, "-i", str(self.src)]
+        cmd += ["-framerate", rate, "-f", codec, "-i", "pipe:0", *cut, "-i", str(self.src), *self.subtitle_input]
         cmd += ["-max_interleave_delta", "0"]
         if self.live_dir:
             self.live_dir.mkdir(parents=True, exist_ok=True)
@@ -177,7 +197,8 @@ class LiveMuxer:
                 "-hls_segment_filename", str(self.live_dir / "seg_%05d.m4s"),
                 "-hls_flags", "temp_file+independent_segments", str(self.playlist),
             ]
-        cmd += ["-map", "0:v:0", "-map", "1:a?", "-c", "copy", *stamp, "-movflags", "+faststart", str(self.dst)]
+        cmd += ["-map", "0:v:0", "-map", "1:a?", *self.subtitle_output, "-c", "copy", *stamp, "-movflags", "+faststart",
+                str(self.dst)]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         self.stdin = self.proc.stdin
 
@@ -241,8 +262,9 @@ class LiveMuxer:
             _unlink(self.video_only)
             raise RuntimeError(f"mux failed: {self.growing.error!r}") from self.growing.error
         cmd = [self.ffmpeg, "-y", "-loglevel", "error", "-hide_banner", "-nostdin"]
-        rest = ["-i", str(self.video_only), *self.cut, "-i", str(self.src), "-map", "0:v:0", "-map", "1:a?", "-c", "copy",
-                *self.final, "-movflags", "+faststart", str(self.dst)]
+        rest = ["-i", str(self.video_only), *self.cut, "-i", str(self.src), *self.subtitle_input,
+                "-map", "0:v:0", "-map", "1:a?", *self.subtitle_output, "-c", "copy", *self.final, "-movflags", "+faststart",
+                str(self.dst)]
         rotate = ["-display_rotation", f"{self.rotation:g}"] if self.rotation else []
         r = subprocess.run(cmd + rotate + rest, capture_output=True)
         if r.returncode != 0 and b"display_rotation" in r.stderr:

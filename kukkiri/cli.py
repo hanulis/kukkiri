@@ -325,12 +325,12 @@ def _restore(args) -> int:
     if len(args.input) == 1 and len(videos) == 1 and not Path(args.input[0]).is_dir():
         src = videos[0]
         out = args.output
-        if out and (Path(out).is_dir() or out.endswith(("/", "\\"))):
-            Path(out).mkdir(parents=True, exist_ok=True)
-            dst = Path(out) / f"{src.stem}{_tag(args)}.mp4"
-        else:
-            dst = Path(out) if out else src.with_name(f"{src.stem}{_tag(args)}.mp4")
         try:
+            if out and (Path(out).is_dir() or out.endswith(("/", "\\"))):
+                Path(out).mkdir(parents=True, exist_ok=True)
+                dst = Path(out) / f"{src.stem}{_tag(args)}{_output_suffix(src, args)}"
+            else:
+                dst = Path(out) if out else src.with_name(f"{src.stem}{_tag(args)}{_output_suffix(src, args)}")
             return (_add_mosaic_one if args.cmd == "add-mosaic" else _restore_one)(src, dst, args)
         except (FFmpegError, MemoryError, NotEnoughDisk, Explained) as e:
             from kukkiri.health import log_hint
@@ -342,14 +342,16 @@ def _restore(args) -> int:
         outdir.mkdir(parents=True, exist_ok=True)
     results, used = {}, set()
     for i, src in enumerate(videos, 1):
-        dst = (outdir or src.parent) / f"{src.stem}{_tag(args)}.mp4"
-        n = 2
-        while dst in used:
-            dst = dst.with_name(f"{src.stem}{_tag(args)} ({n}).mp4")
-            n += 1
-        used.add(dst)
         print(f"[{i}/{len(videos)}] {src}", file=sys.stderr)
         try:
+            suffix = _output_suffix(src, args)
+            stem = f"{src.stem}{_tag(args)}"
+            dst = (outdir or src.parent) / f"{stem}{suffix}"
+            n = 2
+            while dst in used:
+                dst = dst.with_name(f"{stem} ({n}){suffix}")
+                n += 1
+            used.add(dst)
             one = _add_mosaic_one if args.cmd == "add-mosaic" else _restore_one
             results[src] = "restored" if one(src, dst, args) == 0 else "declined"
         except Exception as e:
@@ -365,6 +367,15 @@ def _restore(args) -> int:
         if r != "restored":
             print(f"  {r}: {src}", file=sys.stderr)
     return 1 if counts["failed"] else 0
+
+
+def _output_suffix(src: Path, args) -> str:
+    if args.copy_subtitle:
+        from kukkiri.video_io import subtitle_codecs
+
+        if subtitle_codecs(src) - {"mov_text", "dvd_subtitle", "ttml"}:
+            return ".mkv"
+    return ".mp4"
 
 
 def _tag(args) -> str:
@@ -389,8 +400,8 @@ def _add_mosaic_one(src: Path, dst: Path, args) -> int:
         args._detector = CensorDetector(detector_checkpoint(Path(args.weights)), threshold=threshold, device=pick().value,
                                         size=RFDETRSize(detector_size(version_of(args.model))))
     t0 = time.time()
-    done, n = add_mosaic(src, dst, args._detector, block=args.block, ffmpeg=args.ffmpeg,
-                     progress=lambda pct: print(f"\rmosaic: {pct:5.1f}%   ", end="", file=sys.stderr, flush=True))
+    done, n = add_mosaic(src, dst, args._detector, block=args.block, ffmpeg=args.ffmpeg, copy_subtitle=args.copy_subtitle,
+                         progress=lambda pct: print(f"\rmosaic: {pct:5.1f}%   ", end="", file=sys.stderr, flush=True))
     print(f"\ndone: {dst} ({done} of {n} frames mosaicked, {time.time() - t0:.0f} s)", file=sys.stderr)
     return 0
 
@@ -499,7 +510,9 @@ def _run_remaster(remaster, src: Path, dst: Path, weights: Path, args, original:
     print(f"watch it while it restores: open {partial_path(dst)} in VLC once it appears", file=sys.stderr)
     _RAN[0] = True
     try:
-        r = remaster(src, dst, weights, config=cfg, threshold=args.threshold, ffmpeg=args.ffmpeg, progress=progress)
+        subtitles = (Path(original or src), section[0] if section else None) if args.copy_subtitle else None
+        r = remaster(src, dst, weights, config=cfg, threshold=args.threshold, ffmpeg=args.ffmpeg, progress=progress,
+                     subtitles=subtitles)
     except BaseException as e:
         from kukkiri.split import JobBusy
 
@@ -759,7 +772,7 @@ def main(argv: list[str] | None = None) -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("restore", help="restore videos")
     r.add_argument("input", nargs="+", help="video files and/or folders (searched recursively)")
-    r.add_argument("-o", "--output", help="output mp4 for one input file, else an output folder "
+    r.add_argument("-o", "--output", help="output video for one input file, else an output folder "
                    "(default: <name>.kukkiri-<model>.mp4 next to each input)")
     r.add_argument("--model", help=f"model to restore with: {', '.join(MODELS)} (default: the latest, {MODELS[0]}); "
                    "restored files are named after it")
@@ -811,7 +824,7 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("-v", "--verbose", action="store_true")
     m = sub.add_parser("add-mosaic", help="add mosaics: a block mosaic over the areas that are normally censored")
     m.add_argument("input", nargs="+", help="video files and/or folders (searched recursively)")
-    m.add_argument("-o", "--output", help="output mp4 for one input file, else an output folder "
+    m.add_argument("-o", "--output", help="output video for one input file, else an output folder "
                    "(default: <name>.kukkiri-mosaic.mp4 next to each input)")
     m.add_argument("--block", type=int, default=None, help="mosaic block size in pixels (default: frame height / 36)")
     m.add_argument("--sensitivity", choices=list(SENSITIVITY), default="normal",
@@ -824,7 +837,10 @@ def main(argv: list[str] | None = None) -> None:
     m.add_argument("--ffmpeg", default=tool("ffmpeg"), help="ffmpeg binary")
     m.add_argument("--gpu", type=int, help="which NVIDIA GPU to use, numbered as in nvidia-smi (default: the first)")
     m.add_argument("-v", "--verbose", action="store_true")
-    m.set_defaults(model=None, start=None, duration=None, vr=None)
+    m.set_defaults(model=None, start=None, duration=None, vr=None, full_frame=False)
+    for video_command in (r, m):
+        video_command.add_argument("--copy-subtitle", action="store_true",
+                                   help="copy all embedded subtitle streams as-is (default to MKV if MP4 cannot hold them)")
     w = sub.add_parser("_parts")
     w.add_argument("job")
     w.add_argument("parts")

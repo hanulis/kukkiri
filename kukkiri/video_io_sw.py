@@ -37,8 +37,8 @@ class FfmpegFrameStore(SharedFrameStore):
     def _batches(self):
         h, w = self._src_hw
         hw = ["-hwaccel", "videotoolbox"] if sys.platform == "darwin" else []
-        cmd = [self.ffmpeg, "-loglevel", "error", *hw, "-noautorotate", "-i", str(self.video), "-map", "0:v:0", "-vsync",
-               "0", "-vf", TO_BGR, "-f", "rawvideo", "-"]
+        cmd = [self.ffmpeg, "-loglevel", "error", *hw, "-noautorotate", "-i", str(self.video), "-map", "0:v:0",
+               "-fps_mode", "passthrough", "-vf", TO_BGR, "-f", "rawvideo", "-"]
         err = tempfile.TemporaryFile()
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, bufsize=0)
         got = 0

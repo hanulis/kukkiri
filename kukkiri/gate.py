@@ -74,7 +74,7 @@ def _reader(video: Path, ffmpeg: str, w: int, h: int, start: float, length: floa
         cmd += ["-ss", f"{start:.3f}"]
     if length is not None:
         cmd += ["-t", f"{length:.3f}"]
-    cmd += ["-skip_frame", "nokey", "-i", str(video), "-vf", f"scale={w}:{h}", "-vsync", "0"]
+    cmd += ["-skip_frame", "nokey", "-i", str(video), "-vf", f"scale={w}:{h}", "-fps_mode", "passthrough"]
     cmd += ["-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     return subprocess.Popen(cmd, stdout=subprocess.PIPE)
 

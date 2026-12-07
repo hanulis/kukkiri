@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 import time
@@ -111,6 +112,38 @@ def _raw(src, path, codec="libx264"):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-nostdin", "-i", str(src), "-an", "-c:v", codec, "-bf", "0",
                     "-f", "hevc" if codec == "libx265" else "h264", str(path)], check=True)
     return path.read_bytes()
+
+
+def test_mux_copies_all_original_subtitles_into_a_section(tmp_path):
+    from kukkiri.video_io import cut_section
+
+    original, restored = tmp_path / "original.mkv", tmp_path / "restored.mkv"
+    srt = tmp_path / "tracks.srt"
+    srt.write_text("1\n00:00:00,100 --> 00:00:00,200\nbefore\n\n"
+                   "2\n00:00:00,500 --> 00:00:01,500\nstart overlap\n\n"
+                   "3\n00:00:02,500 --> 00:00:03,500\nend overlap\n\n"
+                   "4\n00:00:03,750 --> 00:00:04,000\nafter\n")
+    plain = _source(tmp_path / "plain.mp4", 5, ["-c:a", "aac"])
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(plain), "-i", str(srt), "-map", "0", "-map", "1:s", "-map", "1:s",
+                    "-c", "copy", "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=kor",
+                    "-disposition:s:0", "0", "-disposition:s:1", "forced", str(original)], check=True)
+    section = cut_section(original, tmp_path / "section.mp4", 1, 2)
+    mux = LiveMuxer(section, restored, 25, 2, subtitles=(original, 1))
+    mux.stdin.write(_raw(section, tmp_path / "v.h264"))
+    mux.close()
+
+    def inspect(path):
+        return json.loads(subprocess.check_output(
+            ["ffprobe", "-v", "error", "-select_streams", "s", "-show_entries",
+             "stream=codec_name:stream_tags=language:stream_disposition=default,forced:packet=pts_time,duration_time,data_hash",
+             "-show_data_hash", "md5", "-of", "json", str(path)], text=True))
+
+    before, after = inspect(original), inspect(restored)
+    assert after["streams"] == before["streams"]
+    assert [p["data_hash"] for p in after["packets"]] == [p["data_hash"] for p in before["packets"][2:6]]
+    assert [(float(p["pts_time"]), float(p["duration_time"])) for p in after["packets"]] == [
+        (0, 0.5), (0, 0.5), (1.5, 0.5), (1.5, 0.5),
+    ]
 
 
 @pytest.mark.parametrize("audio", [["-c:a", "ac3"], ["-c:a", "eac3"]])

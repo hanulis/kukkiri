@@ -70,6 +70,16 @@ def probe(video: Path) -> dict:
     }
 
 
+def subtitle_codecs(video: Path) -> set[str]:
+    proc = subprocess.run(
+        [tool("ffprobe"), "-v", "error", "-select_streams", "s", "-show_entries", "stream=codec_name", "-of", "csv=p=0",
+         str(video)], capture_output=True, text=True,
+    )
+    if proc.returncode != 0:
+        raise FFmpegError(f"ffprobe could not read {Path(video).name}: {proc.stderr.strip()[-300:]}")
+    return set(proc.stdout.split())
+
+
 STANDARD_FPS = (24000 / 1001, 24.0, 25.0, 30000 / 1001, 30.0, 48.0, 50.0, 60000 / 1001, 60.0)
 
 
@@ -212,7 +222,7 @@ def iter_frames(video: Path, ffmpeg: str = "ffmpeg", chunk: int = 16):
     fsz = h * w * 3
     errors = tempfile.TemporaryFile()
     proc = subprocess.Popen(
-        [ffmpeg, "-loglevel", "error", "-nostdin", "-i", str(video), "-map", "0:v:0", "-vf", TO_BGR, "-vsync", "cfr", "-r",
+        [ffmpeg, "-loglevel", "error", "-nostdin", "-i", str(video), "-map", "0:v:0", "-vf", TO_BGR, "-fps_mode", "cfr", "-r",
          str(rate), "-f", "rawvideo", "-"],
         stdout=subprocess.PIPE,
         stderr=errors,
@@ -322,6 +332,7 @@ def encode_frames(
     crf: int = DEFAULT_CRF,
     nvenc: bool = False,
     ffmpeg: str = "ffmpeg",
+    subtitles: Path | None = None,
 ) -> Path:
     first = None
     it = iter(frames)
@@ -344,10 +355,19 @@ def encode_frames(
         "-",
     ]
     if audio is not None:
+        cmd += ["-i", str(audio)]
+    if subtitles is not None:
+        cmd += ["-i", str(subtitles)]
+    if audio is not None or subtitles is not None:
+        cmd += ["-map", "0:v:0"]
+    if audio is not None:
         codec = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of",
                                 "csv=p=0", str(audio)], capture_output=True, text=True).stdout.strip()
-        cmd += ["-i", str(audio), "-map", "0:v:0", "-map", "1:a:0"]
+        cmd += ["-map", "1:a:0"]
         cmd += ["-c:a", "copy"] if codec in MP4_AUDIO else ["-c:a", "aac", "-b:a", "192k"]
+    if subtitles is not None:
+        subtitle_input = 2 if audio is not None else 1
+        cmd += ["-map", f"{subtitle_input}:s?", "-c:s", "copy", "-disposition:s", "+0"]
     if duration:
         cmd += ["-t", f"{duration:.6f}"]
     cmd += ["-vf", EVEN + FROM_BGR]

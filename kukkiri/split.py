@@ -281,7 +281,7 @@ class _Truncated(Exception):
 
 def remaster_split(src, dst, weights_dir, *, config, gpus: list[int], part_minutes: float = 10.0,
                    threshold: float | None = None, ffmpeg: str = "ffmpeg", progress=None, original=None,
-                   section=None, restart: bool = False, **_):
+                   section=None, restart: bool = False, subtitles: tuple[Path, float | None] | None = None, **_):
     import shutil
 
     job = job_dir(dst)
@@ -305,12 +305,12 @@ def remaster_split(src, dst, weights_dir, *, config, gpus: list[int], part_minut
             _clear(job)
         try:
             r = _split_once(src, dst, weights_dir, config, gpus, part_minutes, threshold, ffmpeg, progress, original,
-                            section, repaired=None)
+                            section, repaired=None, subtitles=subtitles)
         except _Truncated as t:
             print("a part ended early (a damaged source): restoring again from a repaired copy", file=sys.stderr,
                   flush=True)
             r = _split_once(src, dst, weights_dir, config, gpus, part_minutes, threshold, ffmpeg, progress, original,
-                            section, repaired=t.expected)
+                            section, repaired=t.expected, subtitles=subtitles)
         shutil.rmtree(job, ignore_errors=True)
         return r
     except BaseException:
@@ -322,7 +322,7 @@ def remaster_split(src, dst, weights_dir, *, config, gpus: list[int], part_minut
 
 
 def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpeg, progress, original, section,
-                repaired: int | None):
+                repaired: int | None, subtitles: tuple[Path, float | None] | None = None):
     import json
     import shutil
     import subprocess
@@ -377,7 +377,7 @@ def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpe
     if not n_src:
         _clear(job)
         return remaster(src, dst, weights_dir, config=cfg, threshold=threshold, ffmpeg=ffmpeg, progress=progress,
-                        **({"original": original} if original else {}))
+                        original=original, subtitles=subtitles)
     height, width = int(info.get("height") or 0), int(info.get("width") or 0)
     scale_to = None if cfg.vr else _output_size(height, width, cfg.max_pixels)
     if meta is None:
@@ -543,7 +543,7 @@ def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpe
                     if mux is None and held and r:
                         mux = LiveMuxer(readable, dst, fps_out, total_out / fps_out, ffmpeg=ffmpeg, sar=info.get("sar"),
                                         size=(r["width"], r["height"]), rotation=info.get("rotation", 0),
-                                        codec=cfg.codec)
+                                        codec=cfg.codec, subtitles=subtitles)
                         mux_size = (r["width"], r["height"])
                         for d in held:
                             mux.stdin.write(d)
@@ -559,7 +559,7 @@ def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpe
                             if size:
                                 mux = LiveMuxer(readable, dst, fps_out, total_out / fps_out, ffmpeg=ffmpeg,
                                                 sar=info.get("sar"), size=size, rotation=info.get("rotation", 0),
-                                                codec=cfg.codec)
+                                                codec=cfg.codec, subtitles=subtitles)
                                 mux_size = size
                                 for d in held:
                                     mux.stdin.write(d)

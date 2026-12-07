@@ -113,6 +113,7 @@ twice the output's size on the output's disk.
 | `--full-frame` | kiyo-ltx: redraw the whole picture, for mosaics that are not found otherwise (see Limitations) |
 | `--vr sbs` | side-by-side 180° VR video ([details](docs/vr.md)) |
 | `--codec hevc` | HEVC output: about a third smaller at the same quality (`h264`, the default, plays everywhere) |
+| `--copy-subtitle` | Copy all embedded subtitle tracks without re-encoding. The generated filename uses `.mkv` when the tracks cannot be copied to MP4. If you set an output filename with `-o`, choose a container that supports the source subtitle codecs. |
 | `--quality smaller` / `higher` | Output size and quality: `same` (the default) is about the source's bitrate, `smaller` about 0.7x (a little softer), `higher` about 1.5x |
 | `--gpu 1` | restore on another NVIDIA GPU (numbered as `nvidia-smi` lists them) |
 | `--gpus 0,1` / `all` | split each video across several NVIDIA GPUs |
@@ -131,6 +132,7 @@ Adds a block mosaic (blocks of about a 36th of the frame height, on a grid fixed
 that are normally censored, written next to the input as `<name>.kukkiri-mosaic.mp4` (or to `-o`). `--block` sets the
 block size in pixels; `--sensitivity high` misses fewer. It needs only the kiyo-v4 weights. It is best effort: a frame
 the detector misses for longer than a few frames stays uncensored, so check the result before relying on it.
+`--copy-subtitle` also copies embedded subtitles with `add-mosaic`.
 
 ## Limitations
 

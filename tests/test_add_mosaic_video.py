@@ -53,3 +53,33 @@ def test_untouched_colours_are_kept(tmp_path, matrix):
     a, b = planes(src), planes(dst)
     for part in (slice(0, 240), slice(240, 300), slice(300, 360)):
         assert abs((b - a)[:, part].mean()) < 0.5
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+@pytest.mark.parametrize("copy_subtitle", [False, True])
+def test_add_mosaic_cli_copies_subtitles_without_audio(tmp_path, monkeypatch, copy_subtitle):
+    import sys
+
+    from kukkiri import cli, detector, health, limits, weights
+
+    src = tmp_path / "input.mkv"
+    srt = tmp_path / "caption.srt"
+    srt.write_text("1\n00:00:00,200 --> 00:00:00,800\ncaption\n")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=10:d=1",
+                    "-i", str(srt), "-c:v", "libx264", "-c:s", "copy", str(src)], check=True)
+    monkeypatch.setattr(cli, "_gpu_problem", lambda: None)
+    monkeypatch.setattr(cli, "_setup_line", lambda model: "")
+    monkeypatch.setattr(cli.os, "_exit", sys.exit)
+    monkeypatch.setattr(detector, "CensorDetector", lambda *args, **kwargs: OneBox())
+    monkeypatch.setattr(health, "start_log_file", lambda command: None)
+    monkeypatch.setattr(limits, "apply", lambda: None)
+    monkeypatch.setattr(weights, "missing", lambda *args: [])
+    monkeypatch.setattr(weights, "detector_checkpoint", lambda path: path)
+    args = ["add-mosaic", str(src), "--weights", str(tmp_path)]
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(args + (["--copy-subtitle"] if copy_subtitle else []))
+    assert exit_info.value.code == 0
+    dst = tmp_path / ("input.kukkiri-mosaic.mkv" if copy_subtitle else "input.kukkiri-mosaic.mp4")
+    streams = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0",
+                                       str(dst)], text=True).splitlines()
+    assert streams == (["h264", "subrip"] if copy_subtitle else ["h264"])

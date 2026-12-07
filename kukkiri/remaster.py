@@ -585,6 +585,7 @@ def _remaster_once(
     original: str | Path | None = None,
     frame_range: tuple[int, int] | None = None,
     part: bool = False,
+    subtitles: tuple[Path, float | None] | None = None,
 ) -> RemasterResult:
     from kukkiri.mux import LiveMuxer
     from kukkiri.geometry import CLIP
@@ -693,6 +694,7 @@ def _remaster_once(
     mux = _RawPart(dst) if part else LiveMuxer(
         src, dst, fps, n_out / fps, live_dir=Path(live_dir) if live_dir else None, ffmpeg=ffmpeg,
         sar=info.get("sar"), size=(frames.hw[1], frames.hw[0]), rotation=info.get("rotation", 0), codec=cfg.codec,
+        subtitles=subtitles,
     )
     idr_period = mux.idr_period(fps) if live_dir else None
     if device.pick() is Device.CUDA:

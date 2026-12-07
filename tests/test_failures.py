@@ -62,7 +62,7 @@ def test_shorter_audio_does_not_cut_the_video(tmp_path):
 
 
 def test_variable_frame_rate_keeps_its_length(tmp_path):
-    src = make(tmp_path / "vfr.mp4", "-vf", "select='not(between(mod(n,20),5,9))'", "-vsync", "0", seconds=4)
+    src = make(tmp_path / "vfr.mp4", "-vf", "select='not(between(mod(n,20),5,9))'", "-fps_mode", "passthrough", seconds=4)
     n = add_mosaic(src, tmp_path / "o.mp4", Nothing())[1]
     assert 0 <= seconds(tmp_path / "o.mp4") - seconds(src) < 3 / 18 and n == probe(tmp_path / "o.mp4")["nb_frames"]
 

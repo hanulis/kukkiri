@@ -68,7 +68,7 @@ def render_preview(src: Path, restored: Path, start: float, fps: float, width: i
     graph = (f"[0:v]{rate}{side}[b];[1:v]{rate}{side}[a];[b][a]hstack=inputs=2[v];"
              f"[2:v]scale=-1:{wm_h},format=rgba,colorchannelmixer=aa={WATERMARK_OPACITY}[w];"
              f"[v][w]overlay=W-w-{margin}:{margin}")
-    cmd = [ffmpeg, "-y", "-loglevel", "error", "-hide_banner"]
+    cmd = [ffmpeg, "-y", "-loglevel", "error", "-hide_banner", "-nostdin"]
     cmd += ["-ss", f"{start + src_offset:.3f}", "-t", str(PREVIEW_S), "-i", str(src)]
     cmd += ["-ss", f"{start:.3f}", "-t", str(PREVIEW_S), "-i", str(restored)]
     cmd += ["-i", str(WATERMARK)]

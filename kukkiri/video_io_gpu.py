@@ -59,7 +59,7 @@ def repair_source(video: Path, out_dir: Path, ffmpeg: str = "ffmpeg") -> Path:
         capture_output=True, text=True,
     )
     audio_ok = streams.returncode == 0 and all(a in MUXABLE_AUDIO for a in streams.stdout.split())
-    cmd = [ffmpeg, "-v", "error", "-y", "-i", str(video), "-map", "0:v:0", "-map", "0:a?"]
+    cmd = [ffmpeg, "-v", "error", "-nostdin", "-y", "-i", str(video), "-map", "0:v:0", "-map", "0:a?"]
     at = len(cmd)
     cmd += ["-pix_fmt", "yuv420p", "-fps_mode", "cfr"]
     cmd += ["-c:a", "copy"] if audio_ok else ["-c:a", "aac", "-b:a", "192k"]
@@ -109,7 +109,7 @@ def gpu_readable_source(video: Path, out_dir: Path, ffmpeg: str = "ffmpeg") -> P
     out = Path(out_dir) / "source_readable.mp4"
     vcodec = ["-c:v", "copy"] if video_ok else ["-pix_fmt", "yuv420p", "-fps_mode", "cfr"]
     acodec = ["-c:a", "copy"] if audio_ok else ["-c:a", "aac", "-b:a", "192k"]
-    cmd = [ffmpeg, "-v", "error", "-y", "-i", str(video), "-map", "0:v:0", "-map", "0:a?"]
+    cmd = [ffmpeg, "-v", "error", "-nostdin", "-y", "-i", str(video), "-map", "0:v:0", "-map", "0:a?"]
     at = len(cmd)
     cmd += [*vcodec, *acodec, "-movflags", "+faststart", str(out)]
     t = time.time()

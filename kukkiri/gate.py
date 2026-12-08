@@ -69,7 +69,7 @@ class RestorableScan:
 
 
 def _reader(video: Path, ffmpeg: str, w: int, h: int, start: float, length: float | None) -> subprocess.Popen:
-    cmd = [ffmpeg, "-v", "error"]
+    cmd = [ffmpeg, "-v", "error", "-nostdin"]
     if start:
         cmd += ["-ss", f"{start:.3f}"]
     if length is not None:

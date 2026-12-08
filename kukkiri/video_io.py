@@ -117,7 +117,7 @@ def extract_frames(video: Path, frames_dir: Path) -> list[Path]:
 
 def extract_audio(video: Path, audio_out: Path, ffmpeg: str = "ffmpeg") -> Path | None:
     proc = subprocess.run(
-        [ffmpeg, "-y", "-loglevel", "error", "-i", str(video), "-vn", "-acodec", "copy", str(audio_out)],
+        [ffmpeg, "-y", "-loglevel", "error", "-nostdin", "-i", str(video), "-vn", "-acodec", "copy", str(audio_out)],
         capture_output=True,
         text=True,
     )
@@ -150,7 +150,7 @@ def start_decode(video: Path, ffmpeg: str = "ffmpeg") -> dict:
 
     info = probe(video)
     proc = subprocess.Popen(
-        [ffmpeg, "-loglevel", "error", "-i", str(video), "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+        [ffmpeg, "-loglevel", "error", "-nostdin", "-i", str(video), "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         bufsize=0,

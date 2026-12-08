@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QLocale, QProcess, QProcessEnvironment, QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPalette
-from kukkiri.cli import LTX_MIN_VRAM_GB, VIDEO_EXTS, _seconds, collect_videos
+from kukkiri.cli import LTX_MIN_SIZE_PCT, LTX_MIN_VRAM_GB, VIDEO_EXTS, _seconds, collect_videos
 from kukkiri.constants import DISCORD_INVITES, HF_REPO, PUBLIC_REPO
 from kukkiri.i18n import LANGUAGES, set_language, system_language, tr
 from kukkiri.mux import partial_path
@@ -385,6 +385,13 @@ def _remove_partial(output: Path | None) -> None:
             pass
 
 
+LTX_MIN_SIZE_HELP = ("Areas smaller than this share of the picture height are restored by kiyo, larger ones by "
+                     "kiyo-ltx. Lower it if small areas look smeared or change shape from frame to frame; restoring "
+                     "gets slower. 9% suits most videos.")
+LTX_STRENGTH_HELP = ("1.0 suits most videos. If restored areas show shapes or details that do not belong "
+                     "there, set it to 0.7. Any value other than 1.0 downloads a 1.3 GB file once.")
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -485,6 +492,17 @@ class MainWindow(QMainWindow):
         self._t(self.ltx_strength.setToolTip, "kiyo-ltx only. 1.0 is the model as published; 0.7 to 1.2 is the recommended range. "
                 "Lower values invent less detail but restore less firmly. Any value other "
                 "than 1.0 downloads a 1.3 GB file once.")
+        self.ltx_min_size = QDoubleSpinBox()
+        self.ltx_min_size.setRange(0.0, 100.0)
+        self.ltx_min_size.setSingleStep(1.0)
+        self.ltx_min_size.setDecimals(0)
+        self.ltx_min_size.setSuffix(" %")
+        try:
+            self.ltx_min_size.setValue(float(self.settings.value("ltx_min_size", f"{LTX_MIN_SIZE_PCT:g}")))
+        except (TypeError, ValueError):
+            self.ltx_min_size.setValue(LTX_MIN_SIZE_PCT)
+        self.ltx_min_size.valueChanged.connect(lambda v: self.settings.setValue("ltx_min_size", f"{v:g}"))
+        self.ltx_min_size.setEnabled(is_ltx(self._version()))
         self.max_1080p = QCheckBox()
         self.skip_check = QCheckBox()
         self.keep_fps = QCheckBox()
@@ -513,6 +531,13 @@ class MainWindow(QMainWindow):
         self._t(self.gpu_memory.setToolTip, "The most graphics memory kukkiri aims to use. Lower it to leave room for games or other apps. kiyo-ltx needs at least 8 GB and gets slower with less.")
         self._t(self.ram_limit.setToolTip, "The most system memory kukkiri aims to use. Lower it if your PC slows down while restoring. Below 32 GB, kiyo-ltx gets slower.")
         self._t(self.gpu_time.setToolTip, "How much of the graphics card's time kukkiri takes. At 50%, it pauses as long as it works, so games and other apps stay smooth. Restoring takes longer.")
+        strength_info = QLabel()
+        strength_info.setPixmap(self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxInformation).pixmap(14, 14))
+        self._t(strength_info.setToolTip, LTX_STRENGTH_HELP)
+        size_info = QLabel()
+        size_info.setPixmap(self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxInformation).pixmap(14, 14))
+        self._t(size_info.setToolTip, LTX_MIN_SIZE_HELP)
+        infos = {id(self.ltx_strength): strength_info, id(self.ltx_min_size): size_info}
         self.resource_heading = QLabel()
         self.resource_heading.setStyleSheet("font-weight: bold; margin-top: 6px")
         self._t(self.resource_heading.setText, "Resource use")
@@ -532,7 +557,7 @@ class MainWindow(QMainWindow):
         for key, field in (("Model", self.model), ("Weights folder", self._with_browse(self.weights, "weights")),
                            ("Output folder", self._with_browse(self.outdir, "outdir")),
                            ("Detection sensitivity", self.sensitivity), *([] if MAC else [("VR video", self.vr)]),
-                           *([] if MAC else [("kiyo-ltx strength", self.ltx_strength)]),
+                           *([] if MAC else [("kiyo-ltx strength", self.ltx_strength), ("kiyo-ltx minimum area size", self.ltx_min_size)]),
                            ("Video format", self.codec), ("Output quality", self.quality), *([("GPU", self.gpu)] if len(self.gpus) > 1 else []),
                            ("", self.max_1080p),
                            ("", self.skip_check),
@@ -543,6 +568,15 @@ class MainWindow(QMainWindow):
             label = QLabel()
             if key:
                 self._t(label.setText, key)
+            if id(field) in infos:
+                named = QWidget()
+                row = QHBoxLayout(named)
+                row.setContentsMargins(0, 0, 0, 0)
+                row.setSpacing(4)
+                row.addWidget(label)
+                row.addWidget(infos[id(field)])
+                row.addStretch()
+                label = named
             form.addRow(label, field)
             form.setRowVisible(form.rowCount() - 1, False)
 
@@ -1075,6 +1109,7 @@ class MainWindow(QMainWindow):
     def _model_changed(self) -> None:
         self.settings.setValue("model", self.model.currentData())
         self.ltx_strength.setEnabled(is_ltx(self._version()))
+        self.ltx_min_size.setEnabled(is_ltx(self._version()))
         if not self.settings.value("weights", ""):
             self.weights.setText(str(default_dir(self._version())))
 
@@ -1280,6 +1315,8 @@ class MainWindow(QMainWindow):
             args.append("--keep-fps")
         if round(self.ltx_strength.value(), 2) != 1.0 and is_ltx(version_of(model)) and not MAC:
             args += ["--ltx-strength", f"{self.ltx_strength.value():g}"]
+        if round(self.ltx_min_size.value()) != LTX_MIN_SIZE_PCT and is_ltx(version_of(model)) and not MAC:
+            args += ["--ltx-min-size", f"{self.ltx_min_size.value():g}"]
         if self.vr.currentData() and not MAC:
             args += ["--vr", "sbs"] + (["--vr-lens", "fisheye"] if self.vr.currentData() == "sbs-fisheye" else [])
         args += self._gpu_args()

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.7
+
+### Fixes
+
+- A mosaic that suddenly grows, jumps or is cut by the edge of the picture no longer flashes unrestored for a frame
+
+### Changes
+
+- kiyo-ltx minimum area size (Advanced, or `--ltx-min-size`): areas smaller than this share of the picture height are restored by kiyo, larger ones by kiyo-ltx. Lower it if small areas look smeared or change shape between frames
+- The kiyo-ltx strength setting has an (i) that explains when to change it
+
 ## 0.15.6
 
 ### Changes

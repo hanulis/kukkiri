@@ -16,6 +16,7 @@ SPAN_TRACK_IOU = 0.7
 ABSORB_COVER = 0.5
 SPLIT_COVER = 0.5
 FILL_AGREE = 0.7
+CONFIDENT_SINGLE = 0.65
 FILL_LOSS = 0.2
 
 
@@ -261,6 +262,6 @@ class GappedTracker:
 
     def _close(self, tr: Track) -> Track | None:
         self.confirmed.pop(tr.track_id, None)
-        if tr.end - tr.start + 1 < self.min_length:
+        if tr.end - tr.start + 1 < self.min_length and not (tr.end == tr.start and tr.score >= CONFIDENT_SINGLE):
             return None
         return tr

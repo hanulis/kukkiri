@@ -92,6 +92,17 @@ _STRINGS = {
     ),
     "Restart now": ("지금 다시 시작", "立即重新启动", "立即重新啟動"),
     "kiyo-ltx strength": ("kiyo-ltx 강도", "kiyo-ltx 强度", "kiyo-ltx 強度"),
+    "kiyo-ltx minimum area size": ("kiyo-ltx 최소 영역 크기", "kiyo-ltx 最小区域大小", "kiyo-ltx 最小區域大小"),
+    "Areas smaller than this share of the picture height are restored by kiyo, larger ones by kiyo-ltx. Lower it if small areas look smeared or change shape from frame to frame; restoring gets slower. 9% suits most videos.": (
+        "화면 높이 대비 이 비율보다 작은 영역은 kiyo로, 큰 영역은 kiyo-ltx로 복원됩니다. 작은 영역이 번져 보이거나 프레임마다 모양이 바뀌면 낮추세요. 복원 속도는 느려집니다. 대부분의 영상에는 9%가 적합합니다.",
+        "小于画面高度这一比例的区域由 kiyo 修复，较大的区域由 kiyo-ltx 修复。如果小区域看起来发糊或每帧形状都在变，请调低此值，修复会变慢。大多数视频用 9% 即可。",
+        "小於畫面高度這一比例的區域由 kiyo 修復，較大的區域由 kiyo-ltx 修復。如果小區域看起來發糊或每幀形狀都在變，請調低此值，修復會變慢。大多數影片用 9% 即可。",
+    ),
+    "1.0 suits most videos. If restored areas show shapes or details that do not belong there, set it to 0.7. Any value other than 1.0 downloads a 1.3 GB file once.": (
+        "대부분의 영상에는 1.0이 적합합니다. 복원된 부분에 원래 없던 형태나 디테일이 보이면 0.7로 설정하세요. 1.0이 아닌 값은 1.3 GB 파일을 한 번 다운로드합니다.",
+        "大多数视频用 1.0 即可。如果修复的区域出现了本不该有的形状或细节，请设为 0.7。选择 1.0 以外的数值会下载一次 1.3 GB 的文件。",
+        "大多數影片用 1.0 即可。如果修復的區域出現了本不該有的形狀或細節，請設為 0.7。選擇 1.0 以外的數值會下載一次 1.3 GB 的檔案。",
+    ),
     "kiyo-ltx only. 1.0 is the model as published; 0.7 to 1.2 is the recommended range. Lower values invent less detail but restore less firmly. Any value other than 1.0 downloads a 1.3 GB file once.": (
         "kiyo-ltx 전용. 1.0은 공개된 모델 그대로이며, 권장 범위는 0.7~1.2입니다. 값이 낮을수록 없는 디테일을 덜 그려 넣지만 복원이 덜 확실합니다. 1.0이 아닌 값은 1.3 GB 파일을 한 번 다운로드합니다.",
         "仅限 kiyo-ltx。1.0 为发布时的模型，推荐范围为 0.7 至 1.2。数值越低，凭空画出的细节越少，但修复力度也越弱。选择 1.0 以外的数值会下载一次 1.3 GB 的文件。",

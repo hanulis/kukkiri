@@ -16,6 +16,7 @@ from kukkiri.weights import MODELS
 
 
 VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".wmv", ".ts", ".m2ts", ".mpg", ".mpeg", ".m4v", ".webm", ".flv"}
+LTX_MIN_SIZE_PCT = 9.0
 SENSITIVITY = {"normal": 1.0, "high": 0.6, "low": 1.4}
 RESTORE_SENSITIVITY = {**SENSITIVITY, "high": 0.8}
 QUALITY = {"same": 1.0, "smaller": 0.7, "higher": 1.5}
@@ -42,6 +43,18 @@ def _seconds(text: str) -> float:
     for part in text.split(":"):
         total = total * 60 + float(part)
     return total
+
+
+def _percent(text: str) -> float:
+    import argparse
+
+    try:
+        v = float(text)
+    except ValueError:
+        v = float("nan")
+    if not 0 <= v <= 100:
+        raise argparse.ArgumentTypeError(f"not a percentage from 0 to 100: {text}")
+    return v
 
 
 def _strength(text: str) -> float:
@@ -491,7 +504,8 @@ def _run_remaster(remaster, src: Path, dst: Path, weights: Path, args, original:
                          ltx=is_ltx(version), max_fps=0.0 if args.keep_fps else None, vr=getattr(args, "vr", None),
                          vr_lens=getattr(args, "vr_lens", "equirect"), full_frame=args.full_frame, codec=args.codec,
                          bitrate_factor=QUALITY[getattr(args, "quality", "same")], bitrate=getattr(args, "bitrate", None),
-                         ltx_strength=1.0 if getattr(args, "ltx_strength", None) is None else args.ltx_strength)
+                         ltx_strength=1.0 if getattr(args, "ltx_strength", None) is None else args.ltx_strength,
+                         ltx_min_size=getattr(args, "ltx_min_size", LTX_MIN_SIZE_PCT) / 100)
     cfg = _fit_codec(Path(src), cfg)
     if cfg.ltx and not cfg.full_frame and pick() is Device.CUDA:
         print(_ltx_mode_line(Path(src), cfg), file=sys.stderr)
@@ -789,6 +803,10 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--ltx-strength", type=_strength, default=1.0, metavar="S", help="kiyo-ltx: how strongly its "
                    "restoration training applies (default 1.0; 0.7 to 1.2 recommended). Lower invents less detail "
                    "but restores less firmly; other values download a 1.3 GB file once")
+    r.add_argument("--ltx-min-size", type=_percent, default=LTX_MIN_SIZE_PCT, metavar="PCT", help="kiyo-ltx: areas "
+                   f"smaller than this percentage of the picture height are restored by kiyo, larger ones by kiyo-ltx "
+                   f"(default {LTX_MIN_SIZE_PCT:g}). Lower it if small areas look smeared or change shape between "
+                   "frames; restoring gets slower")
     r.add_argument("--start", help="restore only from this time (seconds, mm:ss or hh:mm:ss)")
     r.add_argument("--duration", help="restore only this long (seconds, mm:ss or hh:mm:ss)")
     r.add_argument("--skip-check", action="store_true", help="restore even if the input looks uncensored")

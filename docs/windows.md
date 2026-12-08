@@ -165,6 +165,12 @@ the [README](../README.md#usage) explains them.
 
 ![The command-line options](media/windows/command-line-help.png)
 
+## Update
+
+When a new version is out, kukkiri offers it when you open it. Most updates are quick (a few MB) and keep your settings
+and models. Some updates need the full installer (about 3 GB):
+kukkiri then downloads and runs it for you.
+
 ## Go back to an older version
 
 Each release from 0.14.3 on has, on [GitHub](https://github.com/treehog2/kukkiri/releases), a small installer of its code alone,

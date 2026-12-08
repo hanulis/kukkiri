@@ -391,3 +391,19 @@ def test_a_process_with_a_bare_name_is_not_taken_for_kukkiri(tmp_path, monkeypat
     import types
     monkeypatch.setitem(sys.modules, "psutil", types.SimpleNamespace(process_iter=lambda _a: [P()], Error=Exception))
     assert launcher._others_running(app, 15.0) is False
+
+
+def test_changes_drops_download_line_and_install():
+    from kukkiri.update import changes
+    for first in ("Windows: [download kukkiri-setup.exe](u)\n\n", ""):
+        notes = f"{first}### Fixes\n\n- a fix\n\n## Install\n\nWindows: download and run [kukkiri-setup.exe](u).\n"
+        assert changes(notes) == "### Fixes\n\n- a fix"
+    assert changes(None) == "" and changes("### New\n\n- x") == "### New\n\n- x"
+
+
+def test_changes_crlf_and_install_inside_an_entry():
+    from kukkiri.update import changes
+    crlf = "Windows: [download kukkiri-setup.exe](u)\r\n\r\n### Fixes\r\n\r\n- a fix\r\n\r\n## Install\r\n\r\nWindows: run it.\r\n"
+    assert changes(crlf) == "### Fixes\n\n- a fix"
+    inner = "### New\n\n```\n## Install\n```\n\n### Fixes\n\n- later fix\n\n## Install\n\nfooter\n"
+    assert changes(inner) == "### New\n\n```\n## Install\n```\n\n### Fixes\n\n- later fix"

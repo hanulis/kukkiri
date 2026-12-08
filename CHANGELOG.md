@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.6
+
+### Changes
+
+- The update prompt has a Quick update button when an update is a quick one (a few MB, settings and models kept) and no longer shows the installer download
+
+### Fixes
+
+- Restores on Windows work when kukkiri or its models folder is in a folder with non-English characters
+- On NVIDIA systems without the driver's video decoder and encoder libraries (some Docker setups and rented GPUs), restores read and write video with ffmpeg instead of failing, and say so in the log (kiyo-ltx running in passes and `--gpus` still need them). On GPUs without a video encoder (A100, H100) the video is encoded with ffmpeg
+
 ## 0.15.5
 
 ### Fixes

@@ -95,6 +95,12 @@ def latest_url() -> str:
     return os.environ.get(URL_ENV) or LATEST_URL
 
 
+def changes(notes: str | None) -> str:
+    text = re.sub(r"\A\s*Windows: \[download[^\n]*\n", "", (notes or "").replace("\r\n", "\n"))
+    cut = [m.start() for m in re.finditer(r"^## Install[ \t]*$", text, flags=re.M)]
+    return (text[:cut[-1]] if cut else text).strip()
+
+
 def parse(api: dict) -> Release | None:
     tag = str(api.get("tag_name") or "")
     if not re.fullmatch(r"v?\d+\.\d+\.\d+", tag):

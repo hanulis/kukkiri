@@ -337,6 +337,12 @@ def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpe
 
     if pick() is not Device.CUDA:
         raise RuntimeError("--gpus needs NVIDIA GPUs")
+    from kukkiri.device import nv_video
+    from kukkiri.errors import Explained
+
+    if not nv_video():
+        raise Explained("--gpus (a restore split into parts) needs NVIDIA's video decoder, and its libraries (nvcuvid, "
+                        "nvidia-encode) are not available here: restore without --gpus")
     t0 = time.time()
     src, dst, weights_dir = Path(src), Path(dst), Path(weights_dir)
     given = Path(original) if original else src

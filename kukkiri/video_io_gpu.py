@@ -39,8 +39,10 @@ def _run_reencode(cmd: list[str], vcodec_at: int) -> subprocess.CompletedProcess
     except Exception:
         big = False
     gpu, cpu = (NVENC_HEVC, X265_HEVC) if big else (NVENC_H264, X264_H264)
+    from kukkiri import device
+
     run = None
-    if torch.cuda.is_available():
+    if device.nv_video():
         run = subprocess.run(cmd[:vcodec_at] + gpu + cmd[vcodec_at:], capture_output=True, text=True)
         if run.returncode != 0:
             logger.warning(f"NVENC re-encode failed ({run.returncode}), retrying on the CPU: {run.stderr[-300:]}")

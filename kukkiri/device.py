@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import re
+import sys
 import threading
 from enum import Enum
 from typing import TYPE_CHECKING
@@ -33,6 +35,36 @@ def pick() -> Device:
     if not torch.cuda.is_available() and torch.backends.mps.is_available():
         return Device.MPS
     return Device.CUDA
+
+
+_nv_video: bool | None = None
+
+
+def nv_video() -> bool:
+    global _nv_video
+    if _nv_video is None:
+        _nv_video = pick() is Device.CUDA and _nv_video_libs()
+        if not _nv_video and pick() is Device.CUDA:
+            import torch
+
+            if torch.cuda.is_available():
+                logging.getLogger(__name__).warning(
+                    "NVIDIA's video decoder/encoder libraries (nvcuvid, nvidia-encode) are not available here, as in a "
+                    "container without the driver's video capability: video is read and written by ffmpeg on the CPU "
+                    "(slower)")
+    return _nv_video
+
+
+def _nv_video_libs() -> bool:
+    import ctypes
+
+    names = ("nvcuvid.dll", "nvEncodeAPI64.dll") if sys.platform == "win32" else ("libnvcuvid.so.1", "libnvidia-encode.so.1")
+    try:
+        for name in names:
+            ctypes.CDLL(name)
+    except OSError:
+        return False
+    return True
 
 
 def half_broken() -> bool:

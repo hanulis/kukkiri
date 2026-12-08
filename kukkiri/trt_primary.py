@@ -105,7 +105,8 @@ class TrtPrimary:
                 for q in quiet:
                     q.setLevel(logging.CRITICAL)
                 try:
-                    return _GraphedStep(torch_tensorrt.load(str(path)).module(), ex)
+                    with open(path, "rb") as f:
+                        return _GraphedStep(torch_tensorrt.load(f).module(), ex)
                 except Exception:
                     print(f"cached GPU engine {path.name} does not fit this GPU or TensorRT: building it again "
                           "(a few minutes, once)", file=sys.stderr)
@@ -124,7 +125,8 @@ class TrtPrimary:
                 )
             if path is not None:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                torch_tensorrt.save(trt_mod, str(path), inputs=ex)
+                with open(path, "wb") as f:
+                    torch_tensorrt.save(trt_mod, f, inputs=ex)
             return _GraphedStep(trt_mod, ex)
         raise ValueError(self.mode)
 

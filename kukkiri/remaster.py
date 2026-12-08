@@ -310,6 +310,10 @@ def _build_models(weights_dir: Path, cfg: RemasterConfig, threshold: float, batc
         from kukkiri.ltx import LtxRestorer
 
         if _ltx_staged(big):
+            if not device.nv_video():
+                raise Explained("kiyo-ltx on this GPU runs in passes, which need NVIDIA's video decoder, and its "
+                                "libraries (nvcuvid, nvidia-encode) are not available here. In Docker, the container needs the "
+                                "driver's video capability (NVIDIA_DRIVER_CAPABILITIES with video, and a host that provides it)")
             restorer.ltx = None
             restorer.make_ltx = lambda: LtxRestorer(weights_dir, compile=compile_ok, resident_blocks=0,
                                                     map_blocks=_ltx_map_blocks(),
@@ -651,17 +655,19 @@ def _remaster_once(
     window = max(CLIP, min_length - 1) + gap + 32
     capped = None
     try:
-        if device.pick() is Device.CUDA:
+        if device.nv_video():
             _check_frame_room(scale_to or (height, int(info.get("width") or 0)), window)
             frames = SharedFrameStore(src, scale_to=scale_to, stride=stride, budget_bytes=_frame_budget(),
                                       min_window=window, **rng,
                                       batch=_decode_batch(scale_to or (height, int(info.get("width") or 0)))
                                       if getattr(restorer, "make_ltx", None) is not None else 32)
         else:
+            if frame_range:
+                raise RuntimeError("a part of a split restore needs NVIDIA's video decoder")
             os.environ.setdefault("KUKKIRI_FRAME_BUDGET_GB", "2")
             frames = FfmpegFrameStore(src, scale_to=scale_to, stride=stride, budget_bytes=_frame_budget(), ffmpeg=ffmpeg)
     except Exception as e:
-        if device.pick() is not Device.CUDA:
+        if not device.nv_video():
             raise
         import PyNvVideoCodec as nvc
 
@@ -697,12 +703,16 @@ def _remaster_once(
         subtitles=subtitles,
     )
     idr_period = mux.idr_period(fps) if live_dir else None
-    if device.pick() is Device.CUDA:
-        writer = GpuVideoWriter(
-            work / "video.mp4", frames.hw[1], frames.hw[0], fps, qp=qp, ffmpeg=ffmpeg, max_bitrate=cap, preset=cfg.preset,
-            stream=mux.stdin, idr_period=idr_period, codec=cfg.codec,
-        )
-    else:
+    writer = None
+    if device.nv_video():
+        try:
+            writer = GpuVideoWriter(
+                work / "video.mp4", frames.hw[1], frames.hw[0], fps, qp=qp, ffmpeg=ffmpeg, max_bitrate=cap,
+                preset=cfg.preset, stream=mux.stdin, idr_period=idr_period, codec=cfg.codec,
+            )
+        except Exception as e:
+            logger.warning(f"the GPU video encoder did not open, encoding with ffmpeg on the CPU (slower): {e}")
+    if writer is None:
         writer = FfmpegVideoWriter(frames.hw[1], frames.hw[0], fps, qp, mux.stdin, max_bitrate=cap, idr_period=idr_period,
                                    ffmpeg=ffmpeg, codec=cfg.codec)
     done = 0

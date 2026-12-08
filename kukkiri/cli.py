@@ -551,7 +551,9 @@ def _split_gpus(args, src: Path, dst: Path, cfg) -> list[int | None] | None:
     spec = getattr(args, "gpus", None)
     if spec:
         return _parse_gpus(spec)
-    if os.environ.get("KUKKIRI_SPLIT") == "0" or pick() is not Device.CUDA:
+    from kukkiri.device import nv_video
+
+    if os.environ.get("KUKKIRI_SPLIT") == "0" or pick() is not Device.CUDA or not nv_video():
         return None
     from kukkiri.video_io import probe
 

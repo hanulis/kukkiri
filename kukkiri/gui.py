@@ -794,7 +794,7 @@ class MainWindow(QMainWindow):
                                 installed=self._installed)))
         notes = QTextBrowser()
         notes.setOpenExternalLinks(True)
-        notes.setMarkdown(rel.notes or "")
+        notes.setMarkdown(update.changes(rel.notes))
         lay.addWidget(notes)
         if how == "manual":
             lay.addWidget(QLabel(tr("To update: {command}", command="pip install -U kukkiri  /  docker pull "
@@ -802,11 +802,12 @@ class MainWindow(QMainWindow):
         elif how == "full":
             lay.addWidget(QLabel(tr("This update replaces Python and PyTorch too: the full installer, a 3.2 GB download.")))
         else:
-            link = QLabel(f'<a href="{rel.setup_url}">{tr("Or download the full installer (3.2 GB)")}</a>')
+            link = QLabel(f'<a href="{rel.setup_url}">{tr("Or reinstall with the full installer (3.2 GB)")}</a>')
             link.setOpenExternalLinks(True)
             lay.addWidget(link)
         buttons = QDialogButtonBox()
-        go = buttons.addButton(tr("Open release page") if how == "manual" else tr("Update"), QDialogButtonBox.ButtonRole.AcceptRole)
+        label = {"manual": tr("Open release page"), "code": tr("Quick update")}.get(how, tr("Update"))
+        go = buttons.addButton(label, QDialogButtonBox.ButtonRole.AcceptRole)
         buttons.addButton(tr("Later"), QDialogButtonBox.ButtonRole.RejectRole)
         skip = buttons.addButton(tr("Skip this version"), QDialogButtonBox.ButtonRole.DestructiveRole)
         if getattr(self, "_minimum", None):

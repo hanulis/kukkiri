@@ -126,7 +126,7 @@ class FfmpegVideoWriter:
 
     def write(self, frame_bgr: torch.Tensor) -> None:
         try:
-            self._p.stdin.write(np.ascontiguousarray(frame_bgr.numpy()).data)
+            self._p.stdin.write(np.ascontiguousarray(frame_bgr.cpu().numpy()).data)
         except OSError:
             raise FFmpegError(self._errors()) from None
         self.n += 1

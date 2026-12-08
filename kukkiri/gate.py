@@ -100,7 +100,8 @@ def _keyframes(video: Path, ffmpeg: str, slices: int = GATE_SLICES):
                 buf = proc.stdout.read(nbytes)
                 if len(buf) < nbytes:
                     break
-                q.put(np.frombuffer(buf, np.uint8).reshape(h, w, 3))
+                # bytearray: torch.from_numpy warns on a read-only array, which frombuffer over bytes gives.
+                q.put(np.frombuffer(bytearray(buf), np.uint8).reshape(h, w, 3))
         finally:
             q.put(None)
 

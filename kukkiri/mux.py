@@ -78,7 +78,8 @@ class GrowingMp4:
             vs.time_base = tb
             if codec == "hevc":
                 vs.codec_tag = "hvc1"
-            ain = av.open(str(src))
+            # Tags are not copied here; a non-UTF-8 one (e.g. a Shift-JIS comment) must not stop the mux.
+            ain = av.open(str(src), metadata_errors="replace")
             audio = {s.index: out.add_stream_from_template(s) for s in ain.streams.audio}
             start = (ain.start_time or 0) / 1e6
             packets = ain.demux(*ain.streams.audio) if audio else iter(())

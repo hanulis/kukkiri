@@ -587,7 +587,8 @@ def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpe
         if mux is None:
             raise RuntimeError("nothing to join")
         mux.stdin.flush()
-    except BaseException:
+    except BaseException as e:
+        why = mux.failure() if mux is not None else None
         stop.set()
         started.set()
         with plock:
@@ -607,6 +608,8 @@ def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpe
                 t.join()
         if mux is not None:
             mux.kill()
+        if why and isinstance(e, OSError):
+            raise RuntimeError(why) from e
         raise
     if progress:
         progress(ProgressEvent(99.0, "remux", total_out, total_out, 5.0))

@@ -111,7 +111,7 @@ def frame_repeats(video: Path, fps: float, n_frames: int, duration: float) -> li
 
 def extract_frames(video: Path, frames_dir: Path) -> list[Path]:
     frames_dir.mkdir(parents=True, exist_ok=True)
-    _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vsync", "0", str(frames_dir / f"%06d{FRAME_EXT}")])
+    _run(["ffmpeg", "-y", "-loglevel", "error", "-nostdin", "-i", str(video), "-vsync", "0", str(frames_dir / f"%06d{FRAME_EXT}")])
     return sorted(frames_dir.glob(f"*{FRAME_EXT}"))
 
 
@@ -125,7 +125,7 @@ def extract_audio(video: Path, audio_out: Path, ffmpeg: str = "ffmpeg") -> Path 
 
 
 def encode_video(frames_dir: Path, fps: float, out: Path, audio: Path | None = None, crf: int = DEFAULT_CRF) -> Path:
-    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-framerate", f"{fps:.6f}", "-i", str(frames_dir / f"%06d{FRAME_EXT}")]
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-nostdin", "-framerate", f"{fps:.6f}", "-i", str(frames_dir / f"%06d{FRAME_EXT}")]
     if audio is not None:
         cmd += ["-i", str(audio), "-c:a", "copy", "-shortest"]
     cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", str(crf), str(out)]

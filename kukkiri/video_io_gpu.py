@@ -462,6 +462,7 @@ class GpuVideoWriter:
                 "-y",
                 "-loglevel",
                 "error",
+                "-nostdin",
                 "-r",
                 rate,
                 "-i",

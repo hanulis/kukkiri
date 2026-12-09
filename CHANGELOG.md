@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.8
+
+### Fixes
+
+- kiyo-ltx on Windows runs at full speed when kukkiri or its models folder is in a folder with non-English characters (it ran uncompiled, slower)
+
 ## 0.15.7
 
 ### Fixes

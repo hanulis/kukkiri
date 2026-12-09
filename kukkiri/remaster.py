@@ -267,6 +267,13 @@ def _above_1080p(info: dict, cfg: RemasterConfig) -> bool:
     return h * w > 1920 * 1088
 
 
+def _compile_cache_dir(weights_dir: Path) -> Path:
+    cache = weights_dir / "inductor"
+    if sys.platform == "win32" and not str(cache.absolute()).isascii():
+        cache = Path(os.environ.get("PROGRAMDATA") or r"C:\ProgramData") / "kukkiri" / "inductor"
+    return cache
+
+
 def _load_models(weights_dir: Path, cfg: RemasterConfig, threshold: float, batch: int, big: bool = False):
     if os.environ.get("KUKKIRI_KEEP_MODELS") != "1" or (cfg.ltx and _ltx_staged(big)):
         return _build_models(weights_dir, cfg, threshold, batch, big)
@@ -288,7 +295,7 @@ def _build_models(weights_dir: Path, cfg: RemasterConfig, threshold: float, batc
 
         cur = os.environ.get("TORCHINDUCTOR_CACHE_DIR")
         if cur is None or os.path.abspath(cur) == os.path.abspath(default_cache_dir()):
-            os.environ["TORCHINDUCTOR_CACHE_DIR"] = str(Path(weights_dir) / "inductor")
+            os.environ["TORCHINDUCTOR_CACHE_DIR"] = str(_compile_cache_dir(Path(weights_dir)))
     det_dir = Path(weights_dir) / "vr" if cfg.vr else restore_detector_dir(weights_dir)
     detector = CensorDetector(detector_checkpoint(det_dir), size=RFDETRSize(cfg.detector_size), threshold=threshold,
                               device=device.pick().value)

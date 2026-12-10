@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.16.0
+
+### New
+
+- AMD GPUs (alpha): Radeon RX 7900 / 7800 / 7700 and RX 9070 / 9060 on Windows 11 ([kukkiri-setup-amd.exe](https://huggingface.co/treehog/kukkiri/resolve/main/windows/kukkiri-setup-amd.exe)) and Linux. Slower than NVIDIA
+- Settings profiles: save the restore settings under a name and switch between them (Advanced)
+- When the queue finishes, the PC can sleep or shut down (the button next to Watch)
+
+### Fixes
+
+- A clip that runs out of GPU memory in kiyo-ltx is tried once more before the restore fails
+- Restores work with FFmpeg 9 (they failed at once with "Unrecognized option 'vsync'"); FFmpeg 4.4 keeps working
+- Less GPU memory for 4K VR and other video above 1080p, which ran out of memory on 16 GB cards
+
 ## 0.15.8
 
 ### Fixes

@@ -13,7 +13,7 @@ import numpy as np
 
 from kukkiri.device import pick
 from kukkiri.errors import AlreadyRemasteredError, NotRemasterableError
-from kukkiri.video_io import probe
+from kukkiri.video_io import frame_rate_mode, probe
 
 GATE_MIN_MOSAIC = 0.01
 GATE_MAX_GENITAL_RATIO = 0.05
@@ -74,7 +74,7 @@ def _reader(video: Path, ffmpeg: str, w: int, h: int, start: float, length: floa
         cmd += ["-ss", f"{start:.3f}"]
     if length is not None:
         cmd += ["-t", f"{length:.3f}"]
-    cmd += ["-skip_frame", "nokey", "-i", str(video), "-vf", f"scale={w}:{h}", "-vsync", "0"]
+    cmd += ["-skip_frame", "nokey", "-i", str(video), "-vf", f"scale={w}:{h}", *frame_rate_mode(ffmpeg, "passthrough")]
     cmd += ["-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     return subprocess.Popen(cmd, stdout=subprocess.PIPE)
 

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QLocale, QProcess, QProcessEnvironment, QSettings, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPalette
+from PySide6.QtGui import QActionGroup, QColor, QDesktopServices, QIcon, QPainter, QPalette, QPen, QPixmap
 from kukkiri.cli import LTX_MIN_SIZE_PCT, LTX_MIN_VRAM_GB, VIDEO_EXTS, _seconds, collect_videos
 from kukkiri.constants import DISCORD_INVITES, HF_REPO, PUBLIC_REPO
 from kukkiri.i18n import LANGUAGES, set_language, system_language, tr
@@ -31,9 +31,11 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -47,6 +49,60 @@ from PySide6.QtWidgets import (
 )
 
 MAC = sys.platform == "darwin"
+WHEN_DONE = (("Do nothing", ""), ("Sleep", "sleep"), *([] if MAC else [("Shut down", "shutdown")]))
+WHEN_DONE_WAIT_S = 60
+WHEN_DONE_TIP = "What the PC does when every video in the queue is done (not when you press Stop). You get a minute to cancel."
+
+
+def _power_icon(color: QColor, moon: bool = False, size: int = 16) -> QIcon:
+    pm = QPixmap(size * 2, size * 2)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    d = size * 2
+    if moon:
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        p.drawEllipse(int(d * 0.12), int(d * 0.12), int(d * 0.76), int(d * 0.76))
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+        p.drawEllipse(int(d * 0.34), int(d * 0.02), int(d * 0.66), int(d * 0.66))
+    else:
+        pen = QPen(color, d * 0.11)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        m = d * 0.18
+        p.drawArc(int(m), int(m), int(d - 2 * m), int(d - 2 * m), 120 * 16, 300 * 16)
+        p.drawLine(int(size), int(d * 0.1), int(size), int(size))
+    p.end()
+    pm.setDevicePixelRatio(2)
+    return QIcon(pm)
+
+
+def power_command(action: str, platform: str = sys.platform) -> list[str] | None:
+    if platform == "win32":
+        return ["shutdown", "/s", "/t", "0"] if action == "shutdown" else None
+    if platform == "darwin":
+        return ["pmset", "sleepnow"]
+    return ["systemctl", "poweroff" if action == "shutdown" else "suspend"]
+
+
+def _power(action: str) -> None:
+    import subprocess
+
+    cmd = power_command(action)
+    if cmd is None:
+        import ctypes
+
+        suspend = ctypes.windll.powrprof.SetSuspendState
+        suspend.restype = ctypes.c_ubyte
+        if not suspend(0, 0, 0):
+            raise ctypes.WinError()
+        return
+    subprocess.Popen(cmd)
+
+
+PROFILE_KEYS = ("model", "sensitivity", "vr", "ltx_strength", "ltx_min_size", "codec", "quality", "max_1080p",
+                "skip_check", "keep_fps")
 MODELS = [m for m in ALL_MODELS if not (MAC and is_ltx(version_of(m)))]
 
 _PROGRESS_RE = re.compile(r"^(\w+):\s+([\d.]+)%(?:, ([\d.]+) min left(?: in this pass)?)?(?:, (\d+) fps)?")
@@ -100,6 +156,10 @@ QProgressBar::chunk {{ background: {accent}; border-radius: 5px; }}
 QComboBox {{ background: {card}; border: 1px solid {rule}; border-radius: 6px; padding: 4px 8px; }}
 QComboBox:focus {{ border-color: {muted}; }}
 QComboBox QAbstractItemView {{ background: {card}; selection-background-color: {code}; selection-color: {text}; }}
+QToolButton#whenDone {{ background: {card}; border: 1px solid {rule}; border-radius: 8px; padding: 5px 7px; color: {muted}; }}
+QToolButton#whenDone:hover {{ border-color: {muted}; }}
+QToolButton#whenDone[armed="true"] {{ border-color: {accent}; color: {accent}; font-weight: 600; }}
+QToolButton#whenDone::menu-indicator {{ image: none; width: 0; }}
 QCheckBox {{ spacing: 6px; }}
 QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid {muted}; border-radius: 3px; background: {card}; }}
 QCheckBox::indicator:checked {{ background: {accent}; border-color: {accent}; }}
@@ -282,7 +342,7 @@ class CheckDialog(QDialog):
 class Meters:
 
     def __init__(self, gpu: int = 0) -> None:
-        self.gpu = None
+        self.gpu = self.amd = None
         try:
             import pynvml
 
@@ -290,7 +350,7 @@ class Meters:
             self.nvml = pynvml
             self.gpu = pynvml.nvmlDeviceGetHandleByIndex(gpu)
         except Exception:
-            pass
+            self.amd = _amd_card()
         try:
             import psutil
 
@@ -308,9 +368,29 @@ class Meters:
                 parts += [f"GPU {util}%", f"VRAM {mem.used / 1e9:.1f}/{mem.total / 1e9:.0f} GB"]
             except Exception:
                 pass
+        elif self.amd is not None:
+            try:
+                util, used, total = (int((self.amd / f).read_text()) for f in ("gpu_busy_percent", "mem_info_vram_used",
+                                                                              "mem_info_vram_total"))
+                parts += [f"GPU {util}%", f"VRAM {used / 1e9:.1f}/{total / 1e9:.0f} GB"]
+            except (OSError, ValueError):
+                pass
         if self.psutil is not None:
             parts += [f"CPU {self.psutil.cpu_percent(None):.0f}%", f"RAM {self.psutil.virtual_memory().percent:.0f}%"]
         return "   ".join(parts)
+
+
+def _amd_card(root: Path = Path("/sys/class/drm")) -> Path | None:
+    best = None
+    for dev in root.glob("card*/device"):
+        try:
+            if (dev / "vendor").read_text().strip() == "0x1002" and (dev / "gpu_busy_percent").exists():
+                size = int((dev / "mem_info_vram_total").read_text())
+                if best is None or size > best[0]:
+                    best = (size, dev)
+        except (OSError, ValueError):
+            pass
+    return best[1] if best else None
 
 
 def _output_name(job: Job, model: str) -> str:
@@ -383,6 +463,12 @@ def _remove_partial(output: Path | None) -> None:
             partial_path(output).unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def _installer_size() -> str:
+    from kukkiri import update
+
+    return "2 GB" if update.amd_build() else "3.2 GB"
 
 
 LTX_MIN_SIZE_HELP = ("Areas smaller than this share of the picture height are restored by kiyo, larger ones by "
@@ -553,8 +639,20 @@ class MainWindow(QMainWindow):
         row.addStretch()
         for widget in (self.resource_heading, info):
             self._t(widget.setToolTip, "Still being tested. If kukkiri runs out of memory, set these back to their defaults.")
+        self.profile = QComboBox()
+        self.profile.setMinimumContentsLength(12)
+        self._fill_profiles()
+        self._t(lambda text: self.profile.setItemText(0, text), "(none)")
+        self.profile.activated.connect(lambda _i: self._apply_profile(self.profile.currentData()))
+        profile_row = QHBoxLayout()
+        profile_row.addWidget(self.profile, 1)
+        for text, slot in (("Save as...", self._save_profile), ("Delete", self._delete_profile)):
+            b = QPushButton()
+            self._t(b.setText, text)
+            b.clicked.connect(slot)
+            profile_row.addWidget(b)
         form = QFormLayout()
-        for key, field in (("Model", self.model), ("Weights folder", self._with_browse(self.weights, "weights")),
+        for key, field in (("Settings profile", profile_row), ("Model", self.model), ("Weights folder", self._with_browse(self.weights, "weights")),
                            ("Output folder", self._with_browse(self.outdir, "outdir")),
                            ("Detection sensitivity", self.sensitivity), *([] if MAC else [("VR video", self.vr)]),
                            *([] if MAC else [("kiyo-ltx strength", self.ltx_strength), ("kiyo-ltx minimum area size", self.ltx_min_size)]),
@@ -607,6 +705,23 @@ class MainWindow(QMainWindow):
         self.previews = QCheckBox()
         self.previews.setChecked(self.settings.value("previews", "false") == "true")
         self.previews.toggled.connect(lambda on: self.settings.setValue("previews", "true" if on else "false"))
+        self.when_done = QToolButton()
+        self.when_done.setObjectName("whenDone")
+        self.when_done.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.when_done)
+        group = QActionGroup(menu)
+        self._when_actions = {}
+        for key, value in WHEN_DONE:
+            act = menu.addAction(tr(key))
+            act.setCheckable(True)
+            act.setChecked(not value)
+            group.addAction(act)
+            act.triggered.connect(lambda _on, v=value: self._set_when(v))
+            self._t(act.setText, key)
+            self._when_actions[value] = act
+        self.when_done.setMenu(menu)
+        self._when = ""
+        self._t(lambda _text: self._set_when(self._when), "Shut down")
         self.run_btn = QPushButton()
         self.run_btn.setObjectName("primary")
         self.run_btn.clicked.connect(self._start_queue)
@@ -624,7 +739,7 @@ class MainWindow(QMainWindow):
         for b in (self.add_btn, self.folder_btn, self.remove_btn, self.up_btn, self.down_btn, self.advanced_btn):
             buttons.addWidget(b)
         buttons.addStretch(1)
-        for b in (self.previews, self.watch_btn, self.run_btn, self.pause_btn, self.cancel_btn):
+        for b in (self.previews, self.when_done, self.watch_btn, self.run_btn, self.pause_btn, self.cancel_btn):
             buttons.addWidget(b)
         self._watch_index = None
         self._watched: set = set()
@@ -716,6 +831,9 @@ class MainWindow(QMainWindow):
 
         from kukkiri import update
 
+        if update.test_build():
+            update.note("test build: no update check")
+            return
         req = QNetworkRequest(QUrl(update.latest_url()))
         req.setRawHeader(b"Accept", b"application/vnd.github+json")
         req.setTransferTimeout(5000)
@@ -753,7 +871,7 @@ class MainWindow(QMainWindow):
 
         reply.deleteLater()
         try:
-            rel = update.parse(json.loads(bytes(reply.readAll()).decode()))
+            rel = update.parse(json.loads(bytes(reply.readAll()).decode()), amd=update.amd_build())
         except (ValueError, TypeError, AttributeError):
             return
         app = update.install_dir()
@@ -834,9 +952,9 @@ class MainWindow(QMainWindow):
             lay.addWidget(QLabel(tr("To update: {command}", command="pip install -U kukkiri  /  docker pull "
                                                                    "ghcr.io/treehog2/kukkiri:latest")))
         elif how == "full":
-            lay.addWidget(QLabel(tr("This update replaces Python and PyTorch too: the full installer, a 3.2 GB download.")))
+            lay.addWidget(QLabel(tr("This update replaces Python and PyTorch too: the full installer, a {size} download.", size=_installer_size())))
         else:
-            link = QLabel(f'<a href="{rel.setup_url}">{tr("Or reinstall with the full installer (3.2 GB)")}</a>')
+            link = QLabel(f'<a href="{rel.setup_url}">{tr("Or reinstall with the full installer ({size})", size=_installer_size())}</a>')
             link.setOpenExternalLinks(True)
             lay.addWidget(link)
         buttons = QDialogButtonBox()
@@ -1113,6 +1231,115 @@ class MainWindow(QMainWindow):
         if not self.settings.value("weights", ""):
             self.weights.setText(str(default_dir(self._version())))
 
+    def _set_when(self, value: str) -> None:
+        self._when = value
+        self._when_actions[value].setChecked(True)
+        t = THEMES["dark" if QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark else "light"]
+        self.when_done.setIcon(_power_icon(QColor(t["accent" if value else "muted"]), moon=value == "sleep"))
+        self.when_done.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.when_done.setToolTip(tr(WHEN_DONE_TIP) + "\n" + tr("Now: {action}", action=tr(dict((v, k) for k, v in WHEN_DONE)[value])))
+        self.when_done.setProperty("armed", "true" if value else "false")
+        self.when_done.style().unpolish(self.when_done)
+        self.when_done.style().polish(self.when_done)
+
+    def _when_done(self, action: str) -> None:
+        self._set_when("")
+        text = "Sleeping in {s} s. Cancel to keep the PC on." if action == "sleep" else "Shutting down in {s} s. Cancel to keep the PC on."
+        box = QMessageBox(self)
+        box.setWindowTitle("kukkiri")
+        box.setText(tr(text, s=WHEN_DONE_WAIT_S))
+        box.setStandardButtons(QMessageBox.StandardButton.Cancel)
+        left = [WHEN_DONE_WAIT_S]
+        timer = QTimer(box)
+
+        def tick():
+            left[0] -= 1
+            box.setText(tr(text, s=left[0]))
+            if left[0] <= 0:
+                timer.stop()
+                box.done(QMessageBox.StandardButton.Ok)
+
+        timer.timeout.connect(tick)
+        timer.start(1000)
+        if box.exec() != QMessageBox.StandardButton.Ok:
+            self.log.appendPlainText(tr("Queue finished: stayed on (cancelled)."))
+            return
+        self.log.appendPlainText(tr("Queue finished: going to sleep.") if action == "sleep"
+                                 else tr("Queue finished: shutting down."))
+        try:
+            _power(action)
+        except (OSError, AttributeError) as e:
+            self.log.appendPlainText(tr("Could not do it: {error}", error=e))
+
+
+    def _profile_widgets(self) -> dict:
+        def combo(box):
+            return box.currentData, lambda v: box.setCurrentIndex(box.findData(v)) if box.findData(v) >= 0 else None
+
+        def spin(box):
+            return box.value, lambda v: box.setValue(float(v))
+
+        def check(box):
+            return box.isChecked, lambda v: box.setChecked(bool(v))
+
+        return {"model": combo(self.model), "sensitivity": combo(self.sensitivity), "vr": combo(self.vr),
+                "ltx_strength": spin(self.ltx_strength), "ltx_min_size": spin(self.ltx_min_size),
+                "codec": combo(self.codec), "quality": combo(self.quality), "max_1080p": check(self.max_1080p),
+                "skip_check": check(self.skip_check), "keep_fps": check(self.keep_fps)}
+
+    def _profiles(self) -> dict:
+        try:
+            data = json.loads(self.settings.value("profiles", "") or "{}")
+        except (TypeError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _fill_profiles(self, select: str = "") -> None:
+        self.profile.blockSignals(True)
+        self.profile.clear()
+        self.profile.addItem(tr("(none)"), "")
+        for name in sorted(self._profiles(), key=str.lower):
+            self.profile.addItem(name, name)
+        self.profile.setCurrentIndex(max(0, self.profile.findData(select)))
+        self.profile.blockSignals(False)
+
+    def _apply_profile(self, name: str) -> None:
+        values = self._profiles().get(name) if name else None
+        if not isinstance(values, dict):
+            return
+        widgets = self._profile_widgets()
+        for key in PROFILE_KEYS:
+            if key in values:
+                try:
+                    widgets[key][1](values[key])
+                except (TypeError, ValueError):
+                    pass
+
+    def _save_profile(self) -> None:
+        name, ok = QInputDialog.getText(self, tr("Save settings profile"), tr("Profile name:"),
+                                        text=self.profile.currentData() or "")
+        name = name.strip()
+        if not ok or not name:
+            return
+        profiles = self._profiles()
+        if name in profiles and QMessageBox.question(self, tr("Save settings profile"),
+                                                     tr("Replace the profile {name}?", name=name)) != QMessageBox.StandardButton.Yes:
+            return
+        profiles[name] = {key: get() for key, (get, _) in self._profile_widgets().items()}
+        self.settings.setValue("profiles", json.dumps(profiles, ensure_ascii=False))
+        self._fill_profiles(name)
+
+    def _delete_profile(self) -> None:
+        name = self.profile.currentData()
+        if not name:
+            return
+        if QMessageBox.question(self, tr("Delete"), tr("Delete the profile {name}?", name=name)) != QMessageBox.StandardButton.Yes:
+            return
+        profiles = self._profiles()
+        profiles.pop(name, None)
+        self.settings.setValue("profiles", json.dumps(profiles, ensure_ascii=False))
+        self._fill_profiles()
+
     def _with_browse(self, edit: QLineEdit, key: str) -> QHBoxLayout:
         row = QHBoxLayout()
         row.addWidget(edit)
@@ -1281,6 +1508,7 @@ class MainWindow(QMainWindow):
                 self._set(i, "Waiting", 0, "", "")
         self.run_btn.setEnabled(False)
         self.cancelled = False
+        self._ran = False
         self._status(self._hint)
         self._next()
 
@@ -1292,7 +1520,10 @@ class MainWindow(QMainWindow):
             self.cancel_btn.setEnabled(False)
             self.pause_btn.setEnabled(False)
             self._status("Stopped." if self.cancelled else "Queue finished.")
+            if not self.cancelled and getattr(self, "_ran", False) and self._when:
+                self._when_done(self._when)
             return
+        self._ran = True
         job = self.jobs[self.current]
         outdir = Path(self.outdir.text()) if self.outdir.text() else job.src.parent
         model = self.model.currentData()

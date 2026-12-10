@@ -9,7 +9,7 @@ import tempfile
 import traceback
 from pathlib import Path
 
-from kukkiri.device import Device, env_problem, half_broken, pick
+from kukkiri.device import Device, env_problem, half_broken, pick, rocm
 from kukkiri.errors import Explained, FFmpegError, NotEnoughDisk
 from kukkiri.tools import tool
 from kukkiri.weights import MODELS
@@ -115,9 +115,11 @@ def _setup_line(model: str) -> str:
         for i in range(torch.cuda.device_count()):
             p = torch.cuda.get_device_properties(i)
             parts.append(f"GPU {i} {p.name} {p.total_memory / 2**30:.1f} GB (sm{p.major}{p.minor})")
-        driver = _nvidia_driver()
+        driver = None if rocm() else _nvidia_driver()
         if driver:
             parts.append(f"driver {driver}")
+        if rocm():
+            parts.append(f"ROCm {torch.version.hip}")
     ram = _ram_gb()
     if ram:
         parts.append(f"{ram:.0f} GB RAM")
@@ -221,6 +223,8 @@ def _gpu_problem() -> str | None:
 
     if pick() is not Device.CUDA:
         return None
+    if rocm():
+        return None if torch.cuda.is_available() else "no usable AMD GPU found (ROCm). Check that ROCm sees it: rocminfo"
     if not torch.cuda.is_available():
         need = "kukkiri needs an NVIDIA GTX 16-series / RTX 20-series or newer GPU and driver 580 or newer."
         found = _windows_nvidia_adapters() if sys.platform == "win32" else None
@@ -254,7 +258,7 @@ def _restore(args) -> int:
     from kukkiri.weights import is_ltx
 
     if pick() is not Device.CUDA and (is_ltx(version) or getattr(args, "vr", None)):
-        print(f"error: {'VR' if getattr(args, 'vr', None) else args.model} needs an NVIDIA GPU for now; use {MODELS[0]} "
+        print(f"error: {'VR' if getattr(args, 'vr', None) else args.model} needs an NVIDIA or AMD GPU for now; use {MODELS[0]} "
               "without --vr on this machine", file=sys.stderr)
         return 1
     if is_ltx(version):
@@ -546,7 +550,6 @@ SPLIT_FROM_MIN = 15
 
 
 def _split_gpus(args, src: Path, dst: Path, cfg) -> list[int | None] | None:
-    from kukkiri.device import Device, pick
     from kukkiri.split import job_dir
 
     spec = getattr(args, "gpus", None)
@@ -554,7 +557,7 @@ def _split_gpus(args, src: Path, dst: Path, cfg) -> list[int | None] | None:
         return _parse_gpus(spec)
     from kukkiri.device import nv_video
 
-    if os.environ.get("KUKKIRI_SPLIT") == "0" or pick() is not Device.CUDA or not nv_video():
+    if os.environ.get("KUKKIRI_SPLIT") == "0" or not nv_video():
         return None
     from kukkiri.video_io import probe
 
@@ -570,7 +573,7 @@ def _split_gpus(args, src: Path, dst: Path, cfg) -> list[int | None] | None:
 
 
 def _parse_gpus(spec: str) -> list[int]:
-    n = _nvidia_gpu_count() or 1
+    n = _gpu_count() or 1
     try:
         gpus = list(range(n)) if spec == "all" else [int(g) for g in spec.split(",")]
     except ValueError:
@@ -662,7 +665,9 @@ def _check(args) -> int:
     if not nvidia:
         emit("Graphics card", "ok", "{name}", name={Device.MPS: "Apple GPU", Device.CPU: "CPU"}[pick()])
     elif problem:
-        if not torch.cuda.is_available():
+        if rocm():
+            emit("Graphics card", "fail", "{name}", name=problem)
+        elif not torch.cuda.is_available():
             emit("Graphics card", "fail", "no NVIDIA GPU found")
         else:
             emit("Graphics card", "fail", "{name}: needs a GTX 16-series / RTX 20-series or newer",
@@ -678,7 +683,7 @@ def _check(args) -> int:
     except Exception:
         found = _windows_nvidia_adapters() if sys.platform == "win32" else None
         driver = f"{found[0][1]:.2f}" if found else None
-    if driver:
+    if driver and not rocm():
         old = float(".".join(str(driver).split(".")[:2])) < 580
         emit("NVIDIA driver", "fail" if old else "ok",
              "{version}: update to 580 or newer (nvidia.com/drivers)" if old else "{version}", version=driver)
@@ -691,7 +696,7 @@ def _check(args) -> int:
     if is_ltx(version):
         gb = torch.cuda.get_device_properties(0).total_memory / 2**30 if nvidia and not problem else 0.0
         if not nvidia:
-            emit("{model} on this machine", "fail", "needs an NVIDIA GPU: pick {other}", {"model": "kiyo-ltx"}, other=MODELS[0])
+            emit("{model} on this machine", "fail", "needs an NVIDIA or AMD GPU: pick {other}", {"model": "kiyo-ltx"}, other=MODELS[0])
         elif problem:
             pass
         elif gb < LTX_MIN_VRAM_GB:
@@ -731,16 +736,20 @@ def _check(args) -> int:
         emit("ffmpeg", "ok", "{version}", version=out[2] if len(out) > 2 else ff)
     else:
         emit("ffmpeg", "fail", "not found")
-    if nvidia:
+    if nvidia and not rocm():
         prepared = any(weights.glob("export_*/*.engine")) and (half_broken() or any(weights.glob("primary_steps/*.ep")))
         emit("GPU preparation", "ok" if prepared else "info",
              "done" if prepared else "not yet: the first restore takes 10 to 20 minutes longer")
     return 0
 
 
-def _nvidia_gpu_count() -> int | None:
+def _gpu_count() -> int | None:
     import subprocess
 
+    import torch
+
+    if torch.version.hip is not None or os.environ.get("KUKKIRI_ROCM") == "1":
+        return None
     try:
         out = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
@@ -823,7 +832,7 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--bitrate", type=_positive, metavar="MBPS", help="output video's average bitrate in Mbps, e.g. 12 "
                    "(peaks may reach 1.25x); replaces --quality")
     r.add_argument("--ffmpeg", default=tool("ffmpeg"), help="ffmpeg binary")
-    r.add_argument("--gpu", type=int, help="which NVIDIA GPU to use, numbered as in nvidia-smi (default: the first)")
+    r.add_argument("--gpu", type=int, help="which GPU to use, numbered as in nvidia-smi (AMD: as PyTorch lists them; default: the first)")
     r.add_argument("--gpus", help="restore each video split across these NVIDIA GPUs at once, e.g. 0,1 or all; an "
                    "interrupted run resumes when run again")
     r.add_argument("--restart", action="store_true", help="with --gpus: start over instead of resuming an "
@@ -842,7 +851,7 @@ def main(argv: list[str] | None = None) -> None:
     m.add_argument("--weights", help="weights directory (default: KUKKIRI_WEIGHTS or a per-user folder); "
                    "missing weights are downloaded on first use")
     m.add_argument("--ffmpeg", default=tool("ffmpeg"), help="ffmpeg binary")
-    m.add_argument("--gpu", type=int, help="which NVIDIA GPU to use, numbered as in nvidia-smi (default: the first)")
+    m.add_argument("--gpu", type=int, help="which GPU to use, numbered as in nvidia-smi (AMD: as PyTorch lists them; default: the first)")
     m.add_argument("-v", "--verbose", action="store_true")
     m.set_defaults(model=None, start=None, duration=None, vr=None)
     w = sub.add_parser("_parts")
@@ -858,12 +867,12 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--weights", help="weights directory (default: KUKKIRI_WEIGHTS or a per-user folder)")
     c.add_argument("--model", help=f"which model: {', '.join(MODELS)} (default: the latest)")
     c.add_argument("--ffmpeg", default=tool("ffmpeg"), help="ffmpeg binary")
-    c.add_argument("--gpu", type=int, help="which NVIDIA GPU to use, numbered as in nvidia-smi (default: the first)")
+    c.add_argument("--gpu", type=int, help="which GPU to use, numbered as in nvidia-smi (AMD: as PyTorch lists them; default: the first)")
     args = p.parse_args(argv)
     if getattr(args, "gpus", None):
         args.gpu = _parse_gpus(args.gpus)[0]
     if getattr(args, "gpu", None) is not None:
-        n = _nvidia_gpu_count()
+        n = _gpu_count()
         if n is not None and not 0 <= args.gpu < n:
             print(f"error: --gpu {args.gpu}: this machine has " + ("GPU 0" if n == 1 else f"GPUs 0 to {n - 1}"),
                   file=sys.stderr)

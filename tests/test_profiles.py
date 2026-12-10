@@ -1,0 +1,67 @@
+import json
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+QtCore = pytest.importorskip("PySide6.QtCore")
+
+from kukkiri import gui
+
+
+@pytest.fixture
+def window(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    ini = str(tmp_path / "kukkiri.ini")
+    monkeypatch.setattr(gui, "QSettings", lambda *_a: QtCore.QSettings(ini, QtCore.QSettings.Format.IniFormat))
+    monkeypatch.setattr(gui, "_nvidia_gpus", lambda: [])
+    app = QApplication.instance() or QApplication([])
+    w = gui.MainWindow()
+    yield w
+    w.close()
+    del app
+
+
+def test_every_profile_key_has_a_widget(window):
+    assert set(window._profile_widgets()) == set(gui.PROFILE_KEYS)
+
+
+def test_a_saved_profile_brings_its_settings_back(window, monkeypatch):
+    window.sensitivity.setCurrentIndex(window.sensitivity.findData("high"))
+    window.codec.setCurrentIndex(window.codec.findData("hevc"))
+    window.keep_fps.setChecked(True)
+    window.ltx_min_size.setValue(5)
+    monkeypatch.setattr(gui.QInputDialog, "getText", lambda *a, **k: ("anime", True))
+    window._save_profile()
+    assert window.profile.currentData() == "anime"
+    stored = json.loads(window.settings.value("profiles"))["anime"]
+    assert stored["sensitivity"] == "high" and stored["codec"] == "hevc" and stored["keep_fps"] is True
+
+    window.sensitivity.setCurrentIndex(window.sensitivity.findData("normal"))
+    window.codec.setCurrentIndex(window.codec.findData("h264"))
+    window.keep_fps.setChecked(False)
+    window.ltx_min_size.setValue(9)
+    window._apply_profile("anime")
+    assert window.sensitivity.currentData() == "high" and window.codec.currentData() == "hevc"
+    assert window.keep_fps.isChecked() and window.ltx_min_size.value() == 5
+    assert window.settings.value("codec") == "hevc"
+
+
+def test_a_broken_or_unknown_value_keeps_the_current_setting(window):
+    window.settings.setValue("profiles", json.dumps({"old": {"codec": "av1", "ltx_strength": "x"}}))
+    window.codec.setCurrentIndex(window.codec.findData("h264"))
+    window._apply_profile("old")
+    assert window.codec.currentData() == "h264"
+    window.settings.setValue("profiles", "not json")
+    assert window._profiles() == {}
+
+
+def test_none_follows_the_language(window):
+    from kukkiri.i18n import set_language
+
+    set_language("zh_CN")
+    for setter, key in window._texts:
+        setter(gui.tr(key))
+    assert window.profile.itemText(0) == gui.tr("(none)") != "(none)"
+    set_language("en")

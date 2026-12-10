@@ -329,14 +329,14 @@ def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpe
     import threading
     import time
 
-    from kukkiri.device import Device, pick
+    from kukkiri.device import nvidia
     from kukkiri.mux import LiveMuxer
     from kukkiri.remaster import ProgressEvent, RemasterResult, _output_size, remaster, stream_rate
     from kukkiri.video_io import frame_repeats, probe
     from kukkiri.video_io_gpu import gpu_readable_source, repair_source
 
-    if pick() is not Device.CUDA:
-        raise RuntimeError("--gpus needs NVIDIA GPUs")
+    if not nvidia():
+        raise RuntimeError("--gpus needs NVIDIA GPUs (a restore is not split across AMD GPUs yet)")
     from kukkiri.device import nv_video
     from kukkiri.errors import Explained
 

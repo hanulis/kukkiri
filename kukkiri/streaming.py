@@ -63,34 +63,41 @@ class SpanEmitter:
 
 
 def _accumulate_job_gpu(track: Track, sp, wts, cc, restored, scale, acc: dict) -> None:
-    import torch.nn.functional as F
-
     for k, fi in enumerate(sp):
         w = wts.get(fi, 0.0)
         if w <= 0:
             continue
-        top, left = cc.pads[k]
-        th, tw = cc.sizes[k]
-        x0, y0, x1, y1 = cc.rects[k]
-        if cc.fish:
-            from kukkiri.vr import from_canvas
+        canvas = restored[k].clone()
+        part = (w, canvas, cc.pads[k], cc.sizes[k], cc.rects[k], (cc.fish[k],) if cc.fish else None, cc.eye, scale)
+        acc.setdefault((track.track_id, fi), []).append(part)
 
-            crop = from_canvas(restored[k], cc.rects[k], cc.fish[k], cc.eye)
-        else:
-            crop = restored[k, top * scale : (top + th) * scale, left * scale : (left + tw) * scale]
-            crop = crop.permute(2, 0, 1)[None].float()
-            if x1 - x0 > crop.shape[-1]:
-                crop = F.interpolate(crop, size=(y1 - y0, x1 - x0), mode="bicubic", align_corners=False)[0]
-            else:
-                crop = F.interpolate(crop, size=(y1 - y0, x1 - x0), mode="area")[0]
-        key = (track.track_id, fi)
-        rect = cc.rects[k]
-        if key not in acc:
-            acc[key] = (w * crop, w, rect)
+
+def _crop(canvas, pads, sizes, rect, fish, eye, scale):
+    import torch.nn.functional as F
+
+    top, left = pads
+    th, tw = sizes
+    x0, y0, x1, y1 = rect
+    if fish is not None:
+        from kukkiri.vr import from_canvas
+
+        return from_canvas(canvas, rect, fish[0], eye)
+    crop = canvas[top * scale : (top + th) * scale, left * scale : (left + tw) * scale]
+    crop = crop.permute(2, 0, 1)[None].float()
+    if x1 - x0 > crop.shape[-1]:
+        return F.interpolate(crop, size=(y1 - y0, x1 - x0), mode="bicubic", align_corners=False)[0]
+    return F.interpolate(crop, size=(y1 - y0, x1 - x0), mode="area")[0]
+
+
+def _sum_crops(parts):
+    s = tot = old = None
+    for w, canvas, pads, sizes, rect, fish, eye, scale in parts:
+        crop = _crop(canvas, pads, sizes, rect, fish, eye, scale)
+        if s is None:
+            s, tot, old = w * crop, w, rect
             continue
-        s, tot, old = acc[key]
         if old == rect:
-            acc[key] = (s + w * crop, tot + w, old)
+            s, tot = s + w * crop, tot + w
             continue
         u = (min(old[0], rect[0]), min(old[1], rect[1]), max(old[2], rect[2]), max(old[3], rect[3]))
         s2 = crop.new_zeros((3, u[3] - u[1], u[2] - u[0]))
@@ -99,7 +106,8 @@ def _accumulate_job_gpu(track: Track, sp, wts, cc, restored, scale, acc: dict) -
             ys, xs = slice(r[1] - u[1], r[3] - u[1]), slice(r[0] - u[0], r[2] - u[0])
             s2[:, ys, xs] += add
             t2[:, ys, xs] += wt
-        acc[key] = (s2, t2, u)
+        s, tot, old = s2, t2, u
+    return s, tot, old
 
 
 MATCH_MEAN_CAP = 5.0
@@ -151,7 +159,7 @@ def _blend_frame_gpu(fi: int, tracks: "list[Track]", acc: dict, frame: np.ndarra
         key = (tr.track_id, fi)
         if key not in acc:
             continue
-        s, tot, rect = acc.pop(key)
+        s, tot, rect = _sum_crops(acc.pop(key))
         x0, y0, x1, y1 = rect
         fix = fi in tr.ltx_frames
         m = torch.from_numpy(blend_mask(tr.masks.get(fi), rect, frame_hw)).to(s.device).permute(2, 0, 1)

@@ -11,18 +11,21 @@ import torch
 import torch.nn.functional as F
 
 from kukkiri.errors import FFmpegError, SourceTruncated
-from kukkiri.video_io import FROM_BGR, TO_BGR, probe
+from kukkiri.video_io import FROM_BGR, TO_BGR, frame_rate_mode, probe
 from kukkiri.video_io_gpu import VBR_PEAK, SharedFrameStore
 
 class FfmpegFrameStore(SharedFrameStore):
 
     def __init__(self, video: Path, batch: int = 8, scale_to: tuple[int, int] | None = None,
-                 budget_bytes: int = 6 << 30, min_window: int = 256, stride: int = 1, ffmpeg: str = "ffmpeg"):
+                 budget_bytes: int = 6 << 30, min_window: int = 256, stride: int = 1, ffmpeg: str = "ffmpeg",
+                 start: int = 0, end: int | None = None):
         info = probe(video)
         self.video, self.ffmpeg, self.stride, self.device, self.batch = video, ffmpeg, stride, "cpu", batch
         self._src_hw = self.hw = (info["height"], info["width"])
         self._expected, self._src_fps = info["nb_frames"], info["fps"]
-        self.n = -(-(info["nb_frames"] or round(info["fps"] * info["duration"])) // stride)
+        total = info["nb_frames"] or round(info["fps"] * info["duration"])
+        self._first, self._end = -(-start // stride) * stride, end
+        self.n = len(range(self._first, total if end is None else end, stride))
         self.fps = info["fps"] / stride
         self.scale_to = None if scale_to is None or tuple(scale_to) == self.hw else tuple(scale_to)
         if self.scale_to is not None:
@@ -37,8 +40,8 @@ class FfmpegFrameStore(SharedFrameStore):
     def _batches(self):
         h, w = self._src_hw
         hw = ["-hwaccel", "videotoolbox"] if sys.platform == "darwin" else []
-        cmd = [self.ffmpeg, "-loglevel", "error", *hw, "-noautorotate", "-i", str(self.video), "-map", "0:v:0", "-vsync",
-               "0", "-vf", TO_BGR, "-f", "rawvideo", "-"]
+        cmd = [self.ffmpeg, "-loglevel", "error", *hw, "-noautorotate", "-i", str(self.video), "-map", "0:v:0",
+               *frame_rate_mode(self.ffmpeg, "passthrough"), "-vf", TO_BGR, "-f", "rawvideo", "-"]
         err = tempfile.TemporaryFile()
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, bufsize=0)
         got = 0
@@ -75,9 +78,12 @@ class FfmpegFrameStore(SharedFrameStore):
         src = 0
         try:
             for batch in self._batches():
-                keep = [k for k in range(len(batch)) if (src + k) % self.stride == 0]
+                keep = [k for k in range(len(batch)) if (src + k) % self.stride == 0 and src + k >= self._first
+                        and (self._end is None or src + k < self._end)]
                 src += len(batch)
                 if not keep:
+                    if self._end is not None and src >= self._end:
+                        break
                     continue
                 with self._cv:
                     while self._head - self._low > self.max_window and not self._stopped:

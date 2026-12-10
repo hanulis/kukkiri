@@ -10,6 +10,8 @@ import numpy as np
 import torch
 from safetensors.torch import load_file
 
+from kukkiri.device import rocm
+
 logger = logging.getLogger(__name__)
 
 PREFIX = "model.diffusion_model."
@@ -68,6 +70,8 @@ def _pin_budget() -> int:
         avail, total = health.ram_bytes()
         if env:
             _PIN.append(int(float(env) * 2**30))
+        elif os.name == "nt" and rocm():
+            _PIN.append(0)
         elif os.environ.get("KUKKIRI_LOW_RAM") != "1" or avail is None or total is None:
             _PIN.append(1 << 62)
         else:
@@ -425,6 +429,18 @@ def _kitchen_attention(module: torch.nn.Module) -> bool:
     return True
 
 
+VAE_TILE_FRAMES, VAE_TILE_OVERLAP = 40, 16
+
+
+def _vae_tiles():
+    env = os.environ.get("KUKKIRI_LTX_VAE_TILES")
+    if not (env == "1" if env else rocm()):
+        return None
+    from ltx_core.tiling import DimensionSizeConfig, TileSizeConfig
+
+    return TileSizeConfig(frames=DimensionSizeConfig(tile_size=VAE_TILE_FRAMES, overlap=VAE_TILE_OVERLAP))
+
+
 def pad_len(n: int) -> int:
     return 8 * -(-(n - 1) // 8) + 1
 
@@ -528,6 +544,13 @@ class LtxRestorer:
 
         token = None if getattr(self, "_warming", False) else limits.begin()
         try:
+            try:
+                return self._restore_canvas(crops, lead)
+            except torch.OutOfMemoryError:
+                pass
+            gc.collect()
+            torch.cuda.empty_cache()
+            logger.warning("kiyo-ltx: a clip ran out of GPU memory; cache cleared, trying it once more")
             return self._restore_canvas(crops, lead)
         finally:
             limits.end(token)
@@ -561,7 +584,8 @@ class LtxRestorer:
         if m > n:
             x = torch.cat([x, x[-1:].expand(m - n, -1, -1, -1)])
         video = (x.permute(3, 0, 1, 2)[None].float() / 127.5 - 1.0).to(self.vae_dtype)
-        ref = self.encoder(video).to(self.dtype)
+        tiles = _vae_tiles() if m > VAE_TILE_FRAMES + 1 else None
+        ref = (self.encoder(video) if tiles is None else self.encoder.tiled_encode(video, tiles)).to(self.dtype)
         conds = [VideoConditionByReferenceLatent(ref)]
         if lead is not None:
             y = lead if isinstance(lead, torch.Tensor) else torch.from_numpy(np.ascontiguousarray(lead))
@@ -595,7 +619,7 @@ class LtxRestorer:
             del state, res, spec
             self._drain()
             torch.cuda.empty_cache()
-        frames = torch.cat(list(self.decoder.decode_video(out.to(self.vae_dtype), None, g)))
+        frames = torch.cat(list(self.decoder.decode_video(out.to(self.vae_dtype), tiles, g)))
         out = (frames[:n].float().clamp(0, 1) * 255 + 0.5).to(torch.uint8).flip(-1)
         self._drain()
         out = out.cpu().numpy()

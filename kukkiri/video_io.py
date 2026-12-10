@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import functools
 import json
+import re
 import subprocess
 from fractions import Fraction
 import tempfile
@@ -13,6 +15,33 @@ import numpy as np
 from kukkiri.errors import FFmpegError
 from kukkiri.constants import DEFAULT_CRF, FRAME_EXT
 from kukkiri.tools import tool
+
+
+@functools.cache
+def _ffmpeg_version(ffmpeg: str) -> tuple[int, int]:
+    try:
+        out = subprocess.run([ffmpeg, "-version"], capture_output=True, text=True, errors="replace", timeout=20).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 0, 0
+    m = re.match(r"ffmpeg version n?(\d+)\.(\d+)", out)
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+
+@functools.cache
+def _has_fps_mode(ffmpeg: str) -> bool:
+    try:
+        r = subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "nullsrc=s=16x16:d=0.1", "-fps_mode", "cfr",
+                            "-f", "null", "-"], capture_output=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return r.returncode == 0
+
+
+def frame_rate_mode(ffmpeg: str, mode: str) -> list[str]:
+    version = _ffmpeg_version(ffmpeg)
+    if (0, 0) < version < (5, 1) or (version == (0, 0) and not _has_fps_mode(ffmpeg)):
+        return ["-vsync", {"passthrough": "0"}.get(mode, mode)]
+    return ["-fps_mode", mode]
 
 
 ACCURATE = "flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp"
@@ -101,7 +130,8 @@ def frame_repeats(video: Path, fps: float, n_frames: int, duration: float) -> li
 
 def extract_frames(video: Path, frames_dir: Path) -> list[Path]:
     frames_dir.mkdir(parents=True, exist_ok=True)
-    _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vsync", "0", str(frames_dir / f"%06d{FRAME_EXT}")])
+    _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), *frame_rate_mode("ffmpeg", "passthrough"),
+          str(frames_dir / f"%06d{FRAME_EXT}")])
     return sorted(frames_dir.glob(f"*{FRAME_EXT}"))
 
 
@@ -212,8 +242,8 @@ def iter_frames(video: Path, ffmpeg: str = "ffmpeg", chunk: int = 16):
     fsz = h * w * 3
     errors = tempfile.TemporaryFile()
     proc = subprocess.Popen(
-        [ffmpeg, "-loglevel", "error", "-nostdin", "-i", str(video), "-map", "0:v:0", "-vf", TO_BGR, "-vsync", "cfr", "-r",
-         str(rate), "-f", "rawvideo", "-"],
+        [ffmpeg, "-loglevel", "error", "-nostdin", "-i", str(video), "-map", "0:v:0", "-vf", TO_BGR,
+         *frame_rate_mode(ffmpeg, "cfr"), "-r", str(rate), "-f", "rawvideo", "-"],
         stdout=subprocess.PIPE,
         stderr=errors,
         bufsize=0,

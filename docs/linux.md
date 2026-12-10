@@ -2,7 +2,8 @@
 
 ## Requirements
 
-- An NVIDIA GTX 16-series / RTX 20-series or newer GPU, with driver 580 or newer
+- An NVIDIA GTX 16-series / RTX 20-series or newer GPU, with driver 580 or newer, or an AMD Radeon RX 7900 / 7800 / 7700
+  or RX 9070 / 9060 (alpha; Python 3.12, and the amdgpu driver)
 - Python 3.12 or newer with its `venv` module, and `ffmpeg` on the `PATH` (Debian/Ubuntu: `sudo apt install python3-venv
   ffmpeg`; Docker includes both)
 - At least 12 GB of free disk space to install (kukkiri and its packages take about 10 GB), plus the models (about
@@ -16,7 +17,7 @@ git clone https://github.com/treehog2/kukkiri && cd kukkiri
 ./install.sh            # add --gui for the desktop app
 ```
 
-`install.sh` checks the NVIDIA driver, Python and ffmpeg, installs kukkiri and kiyo-ltx's packages into `.venv` and
+`install.sh` checks the NVIDIA driver (or finds an AMD GPU and installs AMD's PyTorch instead), Python and ffmpeg, installs kukkiri and kiyo-ltx's packages into `.venv` and
 runs `kukkiri check`. `KUKKIRI_VENV=/path/to/venv` picks another folder, and `PYTHON=/path/to/python3.12` another
 Python. To install by hand instead, the pinned packages are in [packaging/linux](../packaging/linux).
 

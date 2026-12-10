@@ -24,6 +24,8 @@ ROLLED_BACK = "kukkiri.failed"
 LOG = "kukkiri-update.log"
 LOG_BYTES = 200_000
 _RUNTIME_ASSET = re.compile(r"^runtime-(?P<v>[^-]+)-(?P<fp>[0-9a-f]{16,64})\.txt$")
+_AMD_RUNTIME_ASSET = re.compile(r"^runtime-amd-(?P<v>[^-]+)-(?P<fp>[0-9a-f]{16,64})\.txt$")
+VARIANT_FILE = "variant.txt"
 
 
 @dataclass
@@ -101,22 +103,25 @@ def changes(notes: str | None) -> str:
     return (text[:cut[-1]] if cut else text).strip()
 
 
-def parse(api: dict) -> Release | None:
+def parse(api: dict, amd: bool = False) -> Release | None:
     tag = str(api.get("tag_name") or "")
     if not re.fullmatch(r"v?\d+\.\d+\.\d+", tag):
         return None
     v = tag.lstrip("v")
+    setup = f"kukkiri-setup-amd-{v}" if amd else f"kukkiri-setup-{v}"
     rel = Release(v, str(api.get("body") or ""), str(api.get("html_url") or ""),
-                  setup_url=f"{hf_hub()}/{HF_REPO}/resolve/main/windows/kukkiri-setup-{v}.exe")
+                  setup_url=f"{hf_hub()}/{HF_REPO}/resolve/main/windows/{setup}.exe")
     for a in api.get("assets") or []:
         name, digest = str(a.get("name") or ""), str(a.get("digest") or "")
         sha = digest[len("sha256:"):] if digest.startswith("sha256:") else None
         if name == f"kukkiri-{v}-py3-none-any.whl":
             rel.wheel_url, rel.wheel_sha256 = a.get("browser_download_url"), sha
-        elif (m := _RUNTIME_ASSET.match(name)) and m["v"] == v:
+        elif (m := (_AMD_RUNTIME_ASSET if amd else _RUNTIME_ASSET).match(name)) and m["v"] == v:
             rel.runtime = m["fp"]
-        elif name == f"kukkiri-setup-{v}.sha256":
+        elif name == f"{setup}.sha256":
             rel.setup_sha256 = a.get("browser_download_url")
+    if amd and not (rel.runtime and rel.setup_sha256):
+        return None
     return rel
 
 
@@ -127,6 +132,22 @@ def newer(version: str, installed: str) -> bool:
     try:
         return parts(version) > parts(installed)
     except ValueError:
+        return False
+
+
+TEST_BUILD = "test-build.txt"
+
+
+def test_build() -> bool:
+    app = install_dir()
+    return app is not None and (app / TEST_BUILD).exists()
+
+
+def amd_build() -> bool:
+    app = install_dir()
+    try:
+        return app is not None and (app / VARIANT_FILE).read_text().strip() == "amd"
+    except OSError:
         return False
 
 

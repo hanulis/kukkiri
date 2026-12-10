@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# kukkiri on Linux with an NVIDIA GPU: checks the machine, then installs kukkiri and everything it needs (kiyo-ltx
-# included) into a virtual environment, ./.venv by default.
+# kukkiri on Linux with an NVIDIA GPU (or an AMD one: PyTorch's ROCm build, a test path): checks the machine, then
+# installs kukkiri and everything it needs (kiyo-ltx included) into a virtual environment, ./.venv by default.
 #
 #   ./install.sh            the command line (kukkiri)
 #   ./install.sh --gui      also the desktop app (kukkiri-gui)
@@ -13,6 +13,7 @@ cd "$(dirname "$0")"
 VENV=${KUKKIRI_VENV:-$PWD/.venv}
 case $VENV in /*) ;; *) VENV=$here/$VENV ;; esac  # relative to where the script was run from
 REQ=packaging/linux
+AMD=0
 GUI=0
 for a in "$@"; do
   case $a in
@@ -27,12 +28,22 @@ fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 say "Checking this machine"
 [ "$(uname -s)" = Linux ] || fail "this script is for Linux; on Windows use the installer, on a Mac see the README"
-command -v nvidia-smi > /dev/null || fail "no NVIDIA driver found (nvidia-smi): install driver 580 or newer first"
-driver=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2> /dev/null | head -1) || true
-[ -n "$driver" ] && [ "${driver%%.*}" -eq "${driver%%.*}" ] 2> /dev/null \
-  || fail "nvidia-smi could not read the GPU: (re)install the NVIDIA driver, 580 or newer, and reboot"
-[ "${driver%%.*}" -ge 580 ] || fail "NVIDIA driver $driver is too old: kukkiri needs 580 or newer"
-echo "GPU: $(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | head -1), driver $driver"
+if command -v nvidia-smi > /dev/null; then
+  driver=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2> /dev/null | head -1) || true
+  [ -n "$driver" ] && [ "${driver%%.*}" -eq "${driver%%.*}" ] 2> /dev/null \
+    || fail "nvidia-smi could not read the GPU: (re)install the NVIDIA driver, 580 or newer, and reboot"
+  [ "${driver%%.*}" -ge 580 ] || fail "NVIDIA driver $driver is too old: kukkiri needs 580 or newer"
+  echo "GPU: $(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | head -1), driver $driver"
+elif grep -qs 0x1002 /sys/class/drm/card*/device/vendor; then  # an AMD GPU (thanks to MisterMcDuck for this path)
+  AMD=1
+  REQ=packaging/linux-rocm
+  [ -e /dev/kfd ] || fail "AMD GPU found, but not its kernel driver (/dev/kfd is missing): install the amdgpu driver first"
+  [ -r /dev/kfd ] && [ -w /dev/kfd ] \
+    || echo "warning: this user cannot use the GPU (/dev/kfd): sudo usermod -aG render,video \$USER, then log in again"
+  echo "GPU: AMD (PyTorch's ROCm build; video is read and written by ffmpeg)"
+else
+  fail "no NVIDIA driver found (nvidia-smi): install driver 580 or newer first"
+fi
 PY=${PYTHON:-python3}
 command -v "$PY" > /dev/null || fail "python3 not found: install Python 3.12 or newer"
 "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 12))' \
@@ -47,10 +58,11 @@ fi
 [ -d "$(dirname "$VENV")" ] || fail "$(dirname "$VENV") does not exist (KUKKIRI_VENV)"
 if [ ! -x "$VENV/bin/python" ]; then  # an update reuses the installed packages
   free_gb=$(df -Pk "$(dirname "$VENV")" | awk 'NR==2 {print int($4 / 1048576)}')
-  [ "$free_gb" -ge 12 ] || fail "only $free_gb GB free for $VENV: the install needs about 12 GB (set KUKKIRI_VENV to another disk)"
+  need_gb=$([ "$AMD" = 1 ] && echo 30 || echo 12)  # ROCm's libraries are larger
+  [ "$free_gb" -ge "$need_gb" ] || fail "only $free_gb GB free for $VENV: the install needs about $need_gb GB (set KUKKIRI_VENV to another disk)"
 fi
 
-say "Installing into $VENV (about 10 GB; takes a few minutes)"
+say "Installing into $VENV (about $([ "$AMD" = 1 ] && echo 30 || echo 10) GB; takes a few minutes)"
 [ -x "$VENV/bin/python" ] || "$PY" -m venv "$VENV"
 PIP=("$VENV/bin/python" -m pip install --disable-pip-version-check)
 "${PIP[@]}" -q --upgrade pip
@@ -58,7 +70,9 @@ PIP=("$VENV/bin/python" -m pip install --disable-pip-version-check)
 "${PIP[@]}" -r "$REQ/requirements-base.txt"
 "${PIP[@]}" --no-deps -r "$REQ/requirements-nodeps.txt"
 if [ "$GUI" = 1 ]; then
-  "${PIP[@]}" "PySide6-Essentials>=6.8" "nvidia-ml-py>=12" "psutil>=5"
+  gui=("PySide6-Essentials>=6.8" "psutil>=5")
+  [ "$AMD" = 1 ] || gui+=("nvidia-ml-py>=12")  # NVML: the app's GPU meters on NVIDIA
+  "${PIP[@]}" "${gui[@]}"
   qt=$("$VENV/bin/python" -c 'import os, PySide6; print(os.path.dirname(PySide6.__file__) + "/Qt")')
   missing=$(ldd "$qt/plugins/platforms/libqxcb.so" "$qt/lib/libQt6Widgets.so.6" 2> /dev/null | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')
   if [ -n "$missing" ]; then

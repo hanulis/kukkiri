@@ -393,6 +393,15 @@ def test_a_process_with_a_bare_name_is_not_taken_for_kukkiri(tmp_path, monkeypat
     assert launcher._others_running(app, 15.0) is False
 
 
+def test_a_test_build_offers_no_updates(tmp_path, monkeypatch):
+    from kukkiri import update
+
+    monkeypatch.setattr(update, "install_dir", lambda: tmp_path)
+    assert not update.test_build()
+    (tmp_path / update.TEST_BUILD).write_text("test build (rocm)")
+    assert update.test_build()
+
+
 def test_changes_drops_download_line_and_install():
     from kukkiri.update import changes
     for first in ("Windows: [download kukkiri-setup.exe](u)\n\n", ""):
@@ -407,3 +416,40 @@ def test_changes_crlf_and_install_inside_an_entry():
     assert changes(crlf) == "### Fixes\n\n- a fix"
     inner = "### New\n\n```\n## Install\n```\n\n### Fixes\n\n- later fix\n\n## Install\n\nfooter\n"
     assert changes(inner) == "### New\n\n```\n## Install\n```\n\n### Fixes\n\n- later fix"
+
+
+def _api_both(v="0.16.0", nvidia_fp="ab" * 8, amd_fp="cd" * 8, amd_files=True):
+    api = _api(v, nvidia_fp)
+    api["assets"].append({"name": f"kukkiri-setup-{v}.sha256", "browser_download_url": "https://example/n.sha256"})
+    if amd_files:
+        api["assets"] += [{"name": f"runtime-amd-{v}-{amd_fp}.txt", "browser_download_url": "https://example/a.txt"},
+                          {"name": f"kukkiri-setup-amd-{v}.sha256", "browser_download_url": "https://example/a.sha256"}]
+    return api
+
+
+def test_the_amd_build_updates_from_its_own_files(tmp_path):
+    nv, amd = update.parse(_api_both()), update.parse(_api_both(), amd=True)
+    assert nv.runtime == "ab" * 8 and nv.setup_url.endswith("/windows/kukkiri-setup-0.16.0.exe")
+    assert nv.setup_sha256 == "https://example/n.sha256"
+    assert amd.runtime == "cd" * 8 and amd.setup_url.endswith("/windows/kukkiri-setup-amd-0.16.0.exe")
+    assert amd.setup_sha256 == "https://example/a.sha256"
+    app = _install(tmp_path, runtime="cd" * 8)
+    assert update.kind(amd, app) == "code" and update.kind(nv, app) == "full"
+
+
+def test_the_amd_build_is_not_offered_a_release_without_amd_files():
+    assert update.parse(_api_both(amd_files=False), amd=True) is None
+    assert update.parse(_api_both(amd_files=False)) is not None
+
+
+def test_the_amd_build_is_known_by_its_marker(tmp_path, monkeypatch):
+    app = tmp_path / "app"
+    app.mkdir()
+    monkeypatch.setattr(update, "install_dir", lambda: app)
+    assert not update.amd_build()
+    (app / update.VARIANT_FILE).write_text("amd")
+    assert update.amd_build()
+
+
+def test_an_old_parser_ignores_the_amd_runtime_file():
+    assert update._RUNTIME_ASSET.match("runtime-amd-0.16.0-" + "cd" * 8 + ".txt") is None

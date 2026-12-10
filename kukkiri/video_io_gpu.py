@@ -61,7 +61,9 @@ def repair_source(video: Path, out_dir: Path, ffmpeg: str = "ffmpeg") -> Path:
     audio_ok = streams.returncode == 0 and all(a in MUXABLE_AUDIO for a in streams.stdout.split())
     cmd = [ffmpeg, "-v", "error", "-nostdin", "-y", "-i", str(video), "-map", "0:v:0", "-map", "0:a?"]
     at = len(cmd)
-    cmd += ["-pix_fmt", "yuv420p", "-fps_mode", "cfr"]
+    from kukkiri.video_io import frame_rate_mode
+
+    cmd += ["-pix_fmt", "yuv420p", *frame_rate_mode(ffmpeg, "cfr")]
     cmd += ["-c:a", "copy"] if audio_ok else ["-c:a", "aac", "-b:a", "192k"]
     cmd += ["-movflags", "+faststart", str(out)]
     t = time.time()
@@ -101,13 +103,20 @@ def gpu_readable_source(video: Path, out_dir: Path, ffmpeg: str = "ffmpeg") -> P
     container_ok = bool(GPU_READABLE_CONTAINERS & set(j.get("format", {}).get("format_name", "").split(",")))
     pix_fmt = next((st.get("pix_fmt") for st in j.get("streams", []) if st.get("codec_type") == "video"), None)
     video_ok = pix_fmt in GPU_READABLE_PIX_FMTS.get(codecs.get("video"), ())
-    video_ok = video_ok and not (codecs.get("video") == "h264" and _field_coded(video))
+    field = codecs.get("video") == "h264" and _field_coded(video)
+    video_ok = video_ok and not field
     audio = [st.get("codec_name") for st in j.get("streams", []) if st.get("codec_type") == "audio"]
     audio_ok = all(a in MUXABLE_AUDIO for a in audio)
+    from kukkiri import device
+
+    if audio_ok and not field and device.rocm():
+        return Path(video)
     if container_ok and video_ok and audio_ok:
         return Path(video)
     out = Path(out_dir) / "source_readable.mp4"
-    vcodec = ["-c:v", "copy"] if video_ok else ["-pix_fmt", "yuv420p", "-fps_mode", "cfr"]
+    from kukkiri.video_io import frame_rate_mode
+
+    vcodec = ["-c:v", "copy"] if video_ok else ["-pix_fmt", "yuv420p", *frame_rate_mode(ffmpeg, "cfr")]
     acodec = ["-c:a", "copy"] if audio_ok else ["-c:a", "aac", "-b:a", "192k"]
     cmd = [ffmpeg, "-v", "error", "-nostdin", "-y", "-i", str(video), "-map", "0:v:0", "-map", "0:a?"]
     at = len(cmd)

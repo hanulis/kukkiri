@@ -121,3 +121,19 @@ def test_field_coding_is_only_checked_for_h264(tmp_path, monkeypatch):
     monkeypatch.setattr(video_io_gpu, "_field_coded", lambda video: pytest.fail("probed a non-h264 source"))
     src = _clip(tmp_path / "in.mp4", "yuv420p", "libx265")
     assert gpu_readable_source(src, tmp_path) == src
+
+
+def test_rocm_reads_any_container_as_is(tmp_path, monkeypatch):
+    from kukkiri import device
+
+    monkeypatch.setattr(device, "rocm", lambda: True)
+    src = _clip(tmp_path / "in.mkv")
+    assert gpu_readable_source(src, tmp_path) == src
+
+
+def test_rocm_still_converts_field_coded_h264(tmp_path, monkeypatch):
+    from kukkiri import device
+
+    monkeypatch.setattr(device, "rocm", lambda: True)
+    monkeypatch.setattr(video_io_gpu, "_field_coded", lambda video: True)
+    assert gpu_readable_source(_clip(tmp_path / "in.mkv"), tmp_path).name == "source_readable.mp4"

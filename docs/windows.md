@@ -1,13 +1,14 @@
 # kukkiri on Windows
 
 The Windows installer contains everything kukkiri needs: Python, PyTorch, TensorRT and ffmpeg. You do not need to
-install anything else apart from an up-to-date NVIDIA driver.
+install anything else apart from an up-to-date NVIDIA driver. For AMD GPUs there is a separate installer, see
+[AMD GPUs](#amd-gpus-alpha).
 
 ## Requirements
 
 - Windows 10 or 11, 64-bit
 - An NVIDIA GTX 16-series / RTX 20-series or newer GPU with 6 GB of memory or more, and driver 580 or newer
-  ([nvidia.com/drivers](https://www.nvidia.com/drivers))
+  ([nvidia.com/drivers](https://www.nvidia.com/drivers)), or an AMD GPU ([alpha](#amd-gpus-alpha))
 - About 6 GB of free disk space for kukkiri and kiyo-v4, or about 20 GB with kiyo-ltx, plus room for the restored videos
 - For kiyo-ltx on a GPU with less than 32 GB of memory: 32 GB of RAM recommended (16 GB can work, slowly, with other programs closed)
 
@@ -179,9 +180,27 @@ over a version built on the same runtime (0.14.x and later releases that say so)
 full installer of that version is on [Hugging Face](https://huggingface.co/treehog/kukkiri/tree/main/windows) (the
 five newest versions, and the newest of every minor version from 0.13 on). When kukkiri offers the newer version again, click **Skip this version**.
 
+## AMD GPUs (alpha)
+
+kukkiri runs on AMD Radeon RX 7900, RX 7800 / 7700 and RX 9070 / 9060 GPUs with its own installer,
+[kukkiri-setup-amd.exe](https://huggingface.co/treehog/kukkiri/resolve/main/windows/kukkiri-setup-amd.exe) (about 2 GB). It installs as **kukkiri (AMD)**, next to the NVIDIA version if you
+have both, and updates itself from the AMD downloads. It needs Windows 11 and AMD Adrenalin driver 26.11.2 or newer
+(Windows 10 is untested); nothing else needs installing.
+
+Compared with an NVIDIA GPU:
+
+- Restoring is slower: video is decoded and encoded on the CPU, and TensorRT is NVIDIA-only.
+- Long videos are restored in one go: an interrupted restore starts over, and **All GPUs** is not available.
+- With integrated graphics as well, start kukkiri from a Command Prompt with `set HIP_VISIBLE_DEVICES=0` first if it
+  picks the wrong GPU.
+- kiyo-ltx on a 16 GB card works with 32 GB of RAM and the page file left to Windows (system managed).
+
+Other AMD GPUs are untested. Please report how it runs, with the log, on
+[GitHub](https://github.com/treehog2/kukkiri/issues).
+
 ## Uninstall
 
-Open **Settings → Apps**, find **kukkiri** and click **Uninstall**. This removes the program and the folder it is in,
+Open **Settings → Apps**, find **kukkiri** (or **kukkiri (AMD)**) and click **Uninstall**. This removes the program and the folder it is in,
 including the downloaded models (`models` in that folder); your restored videos are not touched. To keep the models
 for a reinstall, copy that `models` folder somewhere first and put it back into the new install's folder (or point
 **Advanced → Weights folder** at it).

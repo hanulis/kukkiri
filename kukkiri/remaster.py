@@ -267,6 +267,47 @@ def _above_1080p(info: dict, cfg: RemasterConfig) -> bool:
     return h * w > 1920 * 1088
 
 
+AUTO_ENV = ("KUKKIRI_PRIMARY_BATCH", "KUKKIRI_FRAME_BUDGET_GB")
+_USER_ENV: dict | None = None
+
+
+def _reset_auto_env() -> None:
+    global _USER_ENV
+    if os.environ.get("KUKKIRI_KEEP_MODELS") == "1":
+        return
+    if _USER_ENV is None:
+        _USER_ENV = {k: os.environ.get(k) for k in AUTO_ENV}
+    for k, v in _USER_ENV.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
+
+KIYO_BIG_FRAME_GB = 20
+
+
+def _kiyo_big_frames(info: dict, cfg: RemasterConfig) -> None:
+    if cfg.ltx or device.pick() is not Device.CUDA:
+        return
+    h, w = int(info.get("height") or 0), int(info.get("width") or 0)
+    size = None if cfg.vr else _output_size(h, w, cfg.max_pixels)
+    h, w = size if size else (h, w)
+    if h * w <= 1920 * 1088:
+        return
+    import torch
+
+    from kukkiri import limits
+
+    if not torch.cuda.is_available():
+        return
+    gb = limits.gpu_gb(torch.cuda.get_device_properties(0).total_memory / 2**30)
+    if gb < KIYO_BIG_FRAME_GB:
+        os.environ.setdefault("KUKKIRI_PRIMARY_BATCH", "1")
+        os.environ.setdefault("KUKKIRI_FRAME_BUDGET_GB", "2")
+        logger.info(f"kiyo on a {gb:.0f} GB GPU above 1080p: batch 1, 2 GB of frames on the GPU")
+
+
 def _compile_cache_dir(weights_dir: Path) -> Path:
     cache = weights_dir / "inductor"
     if sys.platform == "win32" and not str(cache.absolute()).isascii():
@@ -300,7 +341,7 @@ def _build_models(weights_dir: Path, cfg: RemasterConfig, threshold: float, batc
     detector = CensorDetector(detector_checkpoint(det_dir), size=RFDETRSize(cfg.detector_size), threshold=threshold,
                               device=device.pick().value)
     detector.fast = True
-    detector.trt = device.pick() is Device.CUDA
+    detector.trt = device.nvidia()
     small = _small_card()
     if small:
         os.environ.setdefault("KUKKIRI_FRAME_BUDGET_GB", "1")
@@ -310,14 +351,14 @@ def _build_models(weights_dir: Path, cfg: RemasterConfig, threshold: float, batc
         batch = min(batch, max(1, int(os.environ["KUKKIRI_PRIMARY_BATCH"])))
     if full:
         logger.info("kiyo in full precision on this GPU (half precision gives black areas on it; slower)")
-    restorer = VideoRestorer(restorer_weights(weights_dir), device=device.pick().value, fp16=not full, trt_steps=not full,
-                             cuda_graph=not full, engine_dir=weights_dir)
+    restorer = VideoRestorer(restorer_weights(weights_dir), device=device.pick().value, fp16=not full, trt_steps=not full and device.nvidia(),
+                             cuda_graph=not full and device.nvidia(), engine_dir=weights_dir)
     restorer.graph_batch = batch
     if cfg.ltx:
         from kukkiri.ltx import LtxRestorer
 
         if _ltx_staged(big):
-            if not device.nv_video():
+            if not device.nv_video() and not device.rocm():
                 raise Explained("kiyo-ltx on this GPU runs in passes, which need NVIDIA's video decoder, and its "
                                 "libraries (nvcuvid, nvidia-encode) are not available here. In Docker, the container needs the "
                                 "driver's video capability (NVIDIA_DRIVER_CAPABILITIES with video, and a host that provides it)")
@@ -598,6 +639,7 @@ def _remaster_once(
     part: bool = False,
     subtitles: tuple[Path, float | None] | None = None,
 ) -> RemasterResult:
+    _reset_auto_env()
     from kukkiri.mux import LiveMuxer
     from kukkiri.geometry import CLIP
     from kukkiri.streaming import (
@@ -643,6 +685,7 @@ def _remaster_once(
 
         health.start_heartbeat()
         health.set_progress("loading models")
+        _kiyo_big_frames(info, cfg)
         detector, restorer = _load_models(weights_dir, cfg, threshold, batch, _above_1080p(info, cfg))
     logger.info(
         f"remaster {src.name}: {n_frames} frames @ {fps:.3f} fps, {height}p, thr {threshold}, batch {batch}"
@@ -672,7 +715,8 @@ def _remaster_once(
             if frame_range:
                 raise RuntimeError("a part of a split restore needs NVIDIA's video decoder")
             os.environ.setdefault("KUKKIRI_FRAME_BUDGET_GB", "2")
-            frames = FfmpegFrameStore(src, scale_to=scale_to, stride=stride, budget_bytes=_frame_budget(), ffmpeg=ffmpeg)
+            frames = FfmpegFrameStore(src, scale_to=scale_to, stride=stride, budget_bytes=_frame_budget(),
+                                      min_window=window, ffmpeg=ffmpeg)
     except Exception as e:
         if not device.nv_video():
             raise
@@ -785,7 +829,13 @@ def _remaster_once(
                 progress(ProgressEvent(lo + (hi - lo) * k / n, stage, k, n, eta))
 
             pass_progress("detect", 0, n_frames)
-            plan_frames = SharedFrameStore(src, scale_to=scale_to, stride=stride, budget_bytes=0, min_window=64, **rng)
+            def pass_frames(min_window: int):
+                if device.nv_video():
+                    return SharedFrameStore(src, scale_to=scale_to, stride=stride, budget_bytes=0, min_window=min_window, **rng)
+                return FfmpegFrameStore(src, scale_to=scale_to, stride=stride, budget_bytes=0, min_window=min_window,
+                                        ffmpeg=ffmpeg, **rng)
+
+            plan_frames = pass_frames(64)
             events = staged.plan(lambda rec: _produce_jobs(detector, plan_frames, rec, gap, min_length, pstats,
                                                            cfg.cut_tv, cfg.vr, fisheye), plan_frames, len(frames),
                                 lambda k, n: pass_progress("detect", k, n))
@@ -804,8 +854,7 @@ def _remaster_once(
                 clip_frames[:] = [fk, fn]
                 pass_progress("ltx", k, n)
 
-            results = staged.ltx_pass(events, SharedFrameStore(src, scale_to=scale_to, stride=stride, budget_bytes=0,
-                                                               min_window=CLIP + 64, **rng), ltx,
+            results = staged.ltx_pass(events, pass_frames(CLIP + 64), ltx,
                                       restorer.ltx_min_size, work / "ltx", ltx_progress)
             ltx = None
             health.pinned["bytes"] = 0

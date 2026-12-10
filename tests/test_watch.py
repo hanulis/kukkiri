@@ -31,7 +31,9 @@ def test_the_live_playlist_follows_the_growing_restore_and_plays(tmp_path):
     assert index.write(playlist, finished=True)
     text = playlist.read_text()
     assert text.count("#EXTINF") > first > 0 and text.rstrip().endswith("#EXT-X-ENDLIST")
-    got = subprocess.run(["ffprobe", "-v", "error", "-allowed_extensions", "ALL", "-show_entries", "format=duration",
+    picky = ["-extension_picky", "0"] if "extension_picky" in subprocess.run(
+        ["ffprobe", "-h", "full"], capture_output=True, text=True).stdout else []
+    got = subprocess.run(["ffprobe", "-v", "error", "-allowed_extensions", "ALL", *picky, "-show_entries", "format=duration",
                           "-of", "csv=p=0", str(playlist)], capture_output=True, text=True)
     assert 10 < float(got.stdout.strip()) < 21, got.stderr[-300:]
     m.stdin.write(data[2 * len(data) // 3 :])

@@ -17,8 +17,9 @@ normally censored.
 
 ## Requirements
 
-- An NVIDIA GTX 16-series / RTX 20-series or newer GPU (compute capability 7.5+) and driver 580 or newer, or an
-  Apple Silicon Mac ([experimental](#mac-apple-silicon-experimental))
+- An NVIDIA GTX 16-series / RTX 20-series or newer GPU (compute capability 7.5+) and driver 580 or newer, an AMD
+  Radeon RX 7900 / 7800 / 7700 or RX 9070 / 9060 on Windows or Linux ([alpha](docs/windows.md#amd-gpus-alpha)),
+  or an Apple Silicon Mac ([experimental](#mac-apple-silicon-experimental))
 - With pip: Python 3.10+ and `ffmpeg` on the `PATH` (the Windows app includes both)
 
 ## Install
@@ -27,7 +28,8 @@ normally censored.
 
 Download the installer, [kukkiri-setup.exe](https://huggingface.co/treehog/kukkiri/resolve/main/windows/kukkiri-setup.exe)
 (about 3 GB), and follow the [Windows guide](docs/windows.md), which walks through installing and using the app with
-screenshots.
+screenshots. For an AMD GPU, download [kukkiri-setup-amd.exe](https://huggingface.co/treehog/kukkiri/resolve/main/windows/kukkiri-setup-amd.exe) instead
+([alpha](docs/windows.md#amd-gpus-alpha)).
 
 On Windows, use the installer rather than pip: a working pip setup needs NVIDIA's package index
 (`--extra-index-url https://pypi.nvidia.com`), PyTorch's CUDA 13 builds, ffmpeg on the `PATH` and the CUDA 12 runtime

@@ -4,22 +4,36 @@
 #ifndef Spanning
   #define Spanning "no"
 #endif
+#ifndef Variant
+  #define Variant ""
+#endif
+#if Variant == ""
+  #define Stack "Python, PyTorch and TensorRT"
+  #define StackSize "3 GB"
+#else
+  #define Stack "Python and PyTorch"
+  #define StackSize "2 GB"
+#endif
 #ifndef Compression
   #define Compression "lzma2/max"
 #endif
 
 [Setup]
+#if Variant == ""
 AppId={{6F1C8E2A-3B7D-4C1E-9A55-0D4E2B7C9F10}
-AppName=kukkiri
+#else
+AppId={{6F1C8E2A-3B7D-4C1E-9A55-0D4E2B7C9F11}
+#endif
+AppName=kukkiri{#Variant == "" ? "" : " (AMD)"}
 AppVersion={#AppVersion}
 AppPublisher=kukkiri authors
 AppPublisherURL=https://kukkiri.com
-DefaultDirName={localappdata}\Programs\kukkiri
+DefaultDirName={localappdata}\Programs\kukkiri{#Variant == "" ? "" : "-" + Variant}
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 LicenseFile=..\..\LICENSE
 OutputDir=..\..\dist
-OutputBaseFilename=kukkiri-setup-{#AppVersion}
+OutputBaseFilename=kukkiri-setup-{#Variant == "" ? "" : Variant + "-"}{#AppVersion}
 Compression={#Compression}
 SolidCompression=yes
 LZMANumBlockThreads=4
@@ -45,8 +59,8 @@ Source: "..\..\dist\runtime.7z"; Flags: dontcopy nocompression
 Source: "kukkiri.ico"; DestDir: "{app}"
 
 [Icons]
-Name: "{autoprograms}\kukkiri"; Filename: "{app}\pythonw.exe"; Parameters: """{app}\kukkiri-gui.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\kukkiri.ico"
-Name: "{autodesktop}\kukkiri"; Filename: "{app}\pythonw.exe"; Parameters: """{app}\kukkiri-gui.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\kukkiri.ico"; Tasks: desktopicon
+Name: "{autoprograms}\kukkiri{#Variant == "" ? "" : " (AMD)"}"; Filename: "{app}\pythonw.exe"; Parameters: """{app}\kukkiri-gui.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\kukkiri.ico"
+Name: "{autodesktop}\kukkiri{#Variant == "" ? "" : " (AMD)"}"; Filename: "{app}\pythonw.exe"; Parameters: """{app}\kukkiri-gui.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\kukkiri.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\pythonw.exe"; Parameters: """{app}\kukkiri-gui.pyw"""; Description: "Start kukkiri"; Flags: postinstall nowait skipifsilent; Check: RuntimeUnpacked
@@ -54,6 +68,7 @@ Filename: "{app}\pythonw.exe"; Parameters: """{app}\kukkiri-gui.pyw"""; Descript
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\Lib\site-packages"
 Type: filesandordirs; Name: "{app}\weights"
+Type: files; Name: "{app}\test-build.txt"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
@@ -93,11 +108,11 @@ begin
     WizardForm.ProgressGauge.Min := 0;
     WizardForm.ProgressGauge.Max := 1000;
     WizardForm.ProgressGauge.Position := 0;
-    WizardForm.StatusLabel.Caption := 'Copying Python, PyTorch and TensorRT (3 GB)...';
+    WizardForm.StatusLabel.Caption := 'Copying {#Stack} ({#StackSize})...';
     WizardForm.FilenameLabel.Caption := '';
     try
       ExtractTemporaryFile('runtime.7z');
-      WizardForm.StatusLabel.Caption := 'Unpacking Python, PyTorch and TensorRT (a few minutes)...';
+      WizardForm.StatusLabel.Caption := 'Unpacking {#Stack} (a few minutes)...';
       ExtractArchive(ExpandConstant('{tmp}\runtime.7z'), ExpandConstant('{app}'), '', True, @OnUnpackProgress);
     except
       UnpackError := GetExceptionMessage;
@@ -105,7 +120,7 @@ begin
     DeleteFile(ExpandConstant('{tmp}\runtime.7z'));
     if UnpackError <> '' then begin
       Log('runtime unpack failed: ' + UnpackError);
-      SuppressibleMsgBox('kukkiri could not finish installing: unpacking Python, PyTorch and TensorRT failed.' + #13#10#13#10 +
+      SuppressibleMsgBox('kukkiri could not finish installing: unpacking {#Stack} failed.' + #13#10#13#10 +
         UnpackError + #13#10#13#10 + 'Check that the drive has enough free space and that kukkiri is closed, then run the ' +
         'installer again.', mbCriticalError, MB_OK, IDOK);
     end;

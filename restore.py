@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/home/hanulis/.pyenv/shims/python
 """Restore videos with kukkiri, check their length, and file them under the -ltx tree.
 
     restore.py --src /19x/Videos/jpn-subtitle/_FAX/FAX-472.mp4

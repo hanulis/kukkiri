@@ -10,7 +10,8 @@ in the current folder; if the result's length (mediainfo) is within 5 s of the s
 /19x/Videos/jpn-subtitle-ltx/_FAX/[LTX]FAX-472.mp4 (or to --dest) and deletes the local copy; otherwise
 reports the failure and deletes the result. On success the source then moves to
 /19x/ori/_FAX/FAX-472.mp4 ({top folder}/ori/{series}/{file}). Without /19x/ori nothing runs.
---prefix SG names the result [LTX][SG]FAX-472.mp4 instead.
+--prefix SG names the result [LTX][SG]FAX-472.mp4 and the moved source [SG]FAX-472.mp4 instead.
+Subtitles beside the source with its name (FAX-472.srt, FAX-472.smi) move to ori with it.
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ PREFIX = "[LTX]"
 DEFAULT_MODEL = "kiyo-ltx-v1"
 MAX_DIFF_S = 5.0
 ORI = "ori"  # originals go to /{top folder}/ori/{series}/
+SUBTITLE_EXTS = {".srt", ".smi"}  # moved to ori along with the source
 VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v", ".ts", ".webm"}
 EXTRA_ARGS = ["--copy-subtitle", "--codec", "hevc"]  # always passed to kukkiri restore
 KUKKIRI = Path(__file__).resolve().parent / ".venv" / "bin" / "kukkiri"
@@ -59,13 +61,21 @@ def ori_dir(src: Path) -> Path:
     return Path(src.anchor) / src.parts[1] / ORI
 
 
-def restore_one(src: Path, dest: Path | None, model: str, prefix: str) -> bool:
-    """Restore src, file the result, move the source to ori; True on success."""
-    ori_to = ori_dir(src) / src.parent.name / src.name
-    if ori_to.exists():
-        return error(f"{ori_to} already exists: skipped {src}")
-    ori_to.parent.mkdir(exist_ok=True)
-    name = prefix + src.name
+def subtitles(src: Path) -> list[Path]:
+    """FAX-472.srt, FAX-472.smi (any case) next to FAX-472.mp4."""
+    return sorted(p for p in src.parent.iterdir()
+                  if p.stem == src.stem and p.suffix.lower() in SUBTITLE_EXTS and p.is_file())
+
+
+def restore_one(src: Path, dest: Path | None, model: str, tag: str) -> bool:
+    """Restore src, file the result, move the source and its subtitles to ori; True on success."""
+    ori = ori_dir(src) / src.parent.name
+    moves = [(f, ori / (tag + f.name)) for f in [src, *subtitles(src)]]
+    for _, to in moves:
+        if to.exists():
+            return error(f"{to} already exists: skipped {src}")
+    ori.mkdir(exist_ok=True)
+    name = PREFIX + tag + src.name
     result = Path.cwd() / name
     dest = dest or DEST_ROOT / src.parent.name / name
 
@@ -95,8 +105,10 @@ def restore_one(src: Path, dest: Path | None, model: str, prefix: str) -> bool:
     part.replace(dest)
     result.unlink()
     print(f"saved {dest}")
-    shutil.move(src, ori_to)
-    print(f"moved source to {ori_to}")
+    for f, to in moves:
+        if f.exists():  # a subtitle may have been taken away during the restore
+            shutil.move(f, to)
+            print(f"moved {'source' if f == src else 'subtitle'} to {to}")
     return True
 
 
@@ -105,7 +117,8 @@ def main() -> int:
     ap.add_argument("--src", required=True, type=Path, help="the video to restore, or a folder of videos")
     ap.add_argument("--dest", type=Path, help="full path of the file to save; skips the default dest folder and name "
                                               "(single file only)")
-    ap.add_argument("--prefix", help=f"added after {PREFIX} in brackets: --prefix SG gives {PREFIX}[SG]a.mp4")
+    ap.add_argument("--prefix", help=f"tag in brackets for the result's and the moved source's names: "
+                                     f"--prefix SG gives {PREFIX}[SG]a.mp4 and ori/[SG]a.mp4")
     ap.add_argument("--model", default=DEFAULT_MODEL, help=f"kukkiri model (default: {DEFAULT_MODEL})")
     args = ap.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # keep stdout and stderr in order in a log file
@@ -129,12 +142,12 @@ def main() -> int:
         return error(f"{ori_dir(src)} does not exist") or 1
 
     dest = args.dest.resolve() if args.dest else None
-    prefix = PREFIX + (f"[{args.prefix}]" if args.prefix else "")
+    tag = f"[{args.prefix}]" if args.prefix else ""
     failed = []
     for i, video in enumerate(videos, 1):
         if len(videos) > 1:
             print(f"\n=== [{i}/{len(videos)}] {video.name}", flush=True)
-        if not restore_one(video, dest, args.model, prefix):
+        if not restore_one(video, dest, args.model, tag):
             failed.append(video)
     if len(videos) > 1:
         print(f"\n{len(videos) - len(failed)}/{len(videos)} done" + (", failed:" if failed else ""))

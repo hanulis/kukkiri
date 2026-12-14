@@ -66,3 +66,18 @@ def test_failed_gpu_query_falls_back_to_this_card(monkeypatch):
         gpus = "0,1"
 
     assert cli._small_gpus(A()) is True
+
+
+def test_an_8_gb_card_gets_kiyos_small_engines_but_keeps_4k(monkeypatch):
+    import torch
+
+    from kukkiri import remaster
+    from kukkiri.device import Device
+
+    class Props:
+        total_memory = 8589410304
+
+    monkeypatch.setattr(remaster.device, "pick", lambda: Device.CUDA)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda i: Props())
+    assert remaster._small_card(10.5) and not remaster._small_card()

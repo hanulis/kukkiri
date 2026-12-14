@@ -10,6 +10,8 @@ def test_a_warning_run_on_after_progress_is_its_own_line():
     assert gui.split_progress("ltx:  27.2%, 3.5 min left in this pass") == ["ltx:  27.2%, 3.5 min left in this pass"]
     m = gui._PROGRESS_RE.match("remaster:  40.0%, 12.0 min left, 18 fps")
     assert (m.group(1), m.group(3), m.group(4)) == ("remaster", "12.0", "18")
+    m = gui._PROGRESS_RE.match("remaster:  99.0%, 14 fps")
+    assert (m.group(3), m.group(4)) == (None, "14") and gui.split_progress("remaster:  99.0%, 14 fps") == ["remaster:  99.0%, 14 fps"]
     assert gui.split_progress("done: out.mp4 (543 of 899 frames restored, 499 s)") == ["done: out.mp4 (543 of 899 frames restored, 499 s)"]
 
 

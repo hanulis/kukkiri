@@ -54,8 +54,8 @@ def _batches(src: Path, ffmpeg: str, batch: int):
 
 
 def add_mosaic(src: str | Path, dst: str | Path, detector, block: int | None = None, hold: int = 6, ffmpeg: str = "ffmpeg",
-           batch: int = 16, progress=None, copy_subtitle: bool = False) -> tuple[int, int]:
-    from kukkiri.video_io import encode_frames, extract_audio, probe, upright
+           batch: int = 16, progress=None) -> tuple[int, int]:
+    from kukkiri.video_io import add_subtitles, encode_frames, extract_audio, probe, upright
 
     src, dst = Path(src), Path(dst)
     info = probe(src)
@@ -103,8 +103,8 @@ def add_mosaic(src: str | Path, dst: str | Path, detector, block: int | None = N
 
     with tempfile.TemporaryDirectory(prefix="kukkiri_mosaic_", ignore_cleanup_errors=True) as tmp:
         audio = extract_audio(src, Path(tmp) / "audio.mka", ffmpeg)
-        encode_frames(out_frames(), fps, dst, audio=audio, duration=float(n / fps), crf=16, ffmpeg=ffmpeg,
-                      subtitles=src if copy_subtitle else None)
+        encode_frames(out_frames(), fps, dst, audio=audio, duration=float(n / fps), crf=16, ffmpeg=ffmpeg)
+    add_subtitles(Path(dst), Path(src), ffmpeg, duration=float(n / fps))
     if progress:
         progress(100.0)
     return done, n

@@ -146,9 +146,10 @@ class LiveMuxer:
         size: tuple[int, int] = (0, 0),
         rotation: float = 0,
         codec: str = "h264",
-        subtitles: tuple[Path, float | None] | None = None,
+        subtitles: Path | None = None,
     ):
         self.src, self.dst, self.live_dir = Path(src), Path(dst), Path(live_dir) if live_dir else None
+        self.subtitles = Path(subtitles) if subtitles else None
         self.ffmpeg, self.rotation = ffmpeg, rotation
         self._seen: set[Path] = set()
         self._playlist_dirty = False
@@ -156,38 +157,20 @@ class LiveMuxer:
         cmd = [ffmpeg, "-y", "-loglevel", "error", "-hide_banner"]
         rate, stamp = exact_frame_times(fps)
         if sar:
-            (n, d), (w, h) = sar, size
-            stamp = ["-bsf:v", f"{stamp[1]},{codec}_metadata=sample_aspect_ratio={n}/{d}", "-aspect", f"{w * n}:{h * d}"]
+            n, d = sar
+            dar = Fraction(size[0] * n, size[1] * d)
+            aspect = f"{dar.numerator}:{dar.denominator}"
+            stamp = ["-bsf:v", f"{stamp[1]},{codec}_metadata=sample_aspect_ratio={n}/{d}", "-aspect", aspect]
         self.cut = cut = ["-t", f"{duration_s:.3f}"]
-        self.subtitle_input: list[str] = []
-        self.subtitle_output: list[str] = []
-        if subtitles is not None:
-            source, start = subtitles
-            subtitle_index = 1
-            if start or source.resolve() != self.src.resolve():
-                subtitle_index = 2
-                offset = ["-itsoffset", f"{-start:.3f}"] if start else []
-                self.subtitle_input = [*offset, *cut, "-i", str(source)]
-            self.subtitle_output = ["-map", f"{subtitle_index}:s?", "-disposition:s", "+0"]
-            if start is not None:
-                # Read from the start so a cue already on screen at the cut can be retained.
-                end = f"{duration_s:.3f}/TB"
-                trim = f"duration=max(0\\,min(PTS+DURATION\\,{end})-max(0\\,PTS))"
-                bsf = f"setts={trim}"
-                if start:
-                    bsf = ("noise=drop=lt(pts\\,0)*lte(pts+duration\\,0),"
-                           f"setts=pts=max(0\\,PTS):dts=max(0\\,DTS):{trim}")
-                self.subtitle_output += ["-bsf:s", bsf]
         self.video_only = None if self.live_dir else partial_path(self.dst)
         if self.video_only:
-            self.final = ["-bsf:v", f"{codec}_metadata=sample_aspect_ratio={sar[0]}/{sar[1]}", "-aspect",
-                          f"{size[0] * sar[0]}:{size[1] * sar[1]}"] if sar else []
+            self.final = ["-bsf:v", f"{codec}_metadata=sample_aspect_ratio={sar[0]}/{sar[1]}", "-aspect", aspect] if sar else []
             if codec == "hevc":
                 self.final += ["-tag:v", "hvc1"]
             self.growing = GrowingMp4(self.src, self.video_only, fps, duration_s, codec)
             self.stdin = self.growing.stdin
             return
-        cmd += ["-framerate", rate, "-f", codec, "-i", "pipe:0", *cut, "-i", str(self.src), *self.subtitle_input]
+        cmd += ["-framerate", rate, "-f", codec, "-i", "pipe:0", *cut, "-i", str(self.src)]
         cmd += ["-max_interleave_delta", "0"]
         if self.live_dir:
             self.live_dir.mkdir(parents=True, exist_ok=True)
@@ -198,8 +181,7 @@ class LiveMuxer:
                 "-hls_segment_filename", str(self.live_dir / "seg_%05d.m4s"),
                 "-hls_flags", "temp_file+independent_segments", str(self.playlist),
             ]
-        cmd += ["-map", "0:v:0", "-map", "1:a?", *self.subtitle_output, "-c", "copy", *stamp, "-movflags", "+faststart",
-                str(self.dst)]
+        cmd += ["-map", "0:v:0", "-map", "1:a?", "-c", "copy", *stamp, "-movflags", "+faststart", str(self.dst)]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         self.stdin = self.proc.stdin
 
@@ -256,6 +238,10 @@ class LiveMuxer:
         if self.proc.returncode != 0:
             raise RuntimeError(f"ffmpeg mux failed ({self.proc.returncode}): {err.decode(errors='replace')[-2000:]}")
         self._playlist_dirty = True
+        if self.subtitles:
+            from kukkiri.video_io import add_subtitles
+
+            add_subtitles(self.dst, self.subtitles, self.ffmpeg, duration=float(self.cut[1]))
 
     def _finish(self) -> None:
         self.growing.close()
@@ -263,14 +249,34 @@ class LiveMuxer:
             _unlink(self.video_only)
             raise RuntimeError(f"mux failed: {self.growing.error!r}") from self.growing.error
         cmd = [self.ffmpeg, "-y", "-loglevel", "error", "-hide_banner", "-nostdin"]
-        rest = ["-i", str(self.video_only), *self.cut, "-i", str(self.src), *self.subtitle_input,
-                "-map", "0:v:0", "-map", "1:a?", *self.subtitle_output, "-c", "copy", *self.final, "-movflags", "+faststart",
-                str(self.dst)]
         rotate = ["-display_rotation", f"{self.rotation:g}"] if self.rotation else []
-        r = subprocess.run(cmd + rotate + rest, capture_output=True)
-        if r.returncode != 0 and b"display_rotation" in r.stderr:
-            logger.warning(f"could not keep the video's {self.rotation:g} degree rotation: {r.stderr[-300:]!r}")
-            r = subprocess.run(cmd + rest, capture_output=True)
+
+        from kukkiri.errors import FFmpegError
+        from kukkiri.video_io import subtitles_outlast
+
+        def mux(subtitles: tuple[list[str], list[str]]):
+            rest = ["-i", str(self.video_only), *self.cut, "-i", str(self.src), *subtitles[0], "-map", "0:v:0", "-map",
+                    "1:a?", "-c", "copy", *subtitles[1], *self.final, "-movflags", "+faststart", str(self.dst)]
+            r = subprocess.run(cmd + rotate + rest, capture_output=True)
+            if r.returncode != 0 and b"display_rotation" in r.stderr:
+                logger.warning(f"could not keep the video's {self.rotation:g} degree rotation: {r.stderr[-300:]!r}")
+                r = subprocess.run(cmd + rest, capture_output=True)
+            return r
+
+        subtitles, r = ([], []), None
+        try:
+            subtitles = self._subtitle_args()
+            r = mux(subtitles)
+            why = repr(r.stderr[-300:])
+            if r.returncode == 0 and subtitles[1] and subtitles_outlast(self.dst, self._length()):
+                r, why = None, "a subtitle runs past the end of the video"
+        except (OSError, FFmpegError, ValueError, LookupError) as e:
+            if not self.subtitles:
+                raise
+            why = str(e)
+        if r is None or (r.returncode != 0 and subtitles[1]):
+            logger.warning(f"could not keep the subtitles; the video is written without them: {why}")
+            r = mux(([], []))
         if r.returncode != 0:
             kept = self.dst.with_name(self.dst.stem + ".unfinished.mp4")
             try:
@@ -281,6 +287,23 @@ class LiveMuxer:
                                f"{r.stderr.decode(errors='replace')[-2000:]}")
         if os.environ.get("KUKKIRI_KEEP_PART") != "1":
             _unlink(self.video_only)
+
+    def _length(self) -> float:
+        from kukkiri.video_io import probe
+
+        return probe(self.video_only)["video_duration"] or float(self.cut[1])
+
+    def _subtitle_args(self) -> tuple[list[str], list[str]]:
+        if not self.subtitles:
+            return [], []
+        from kukkiri.video_io import subtitle_codecs, subtitle_end, subtitle_options
+
+        codecs = subtitle_codecs(self.subtitles)
+        own = self.subtitles.resolve() == self.src.resolve()
+        opts = subtitle_options(codecs, self.dst, 1 if own else 2)[0]
+        if not opts:
+            return [], []
+        return [] if own else [*self.cut, "-i", str(self.subtitles)], opts + subtitle_end(self.ffmpeg, self._length())
 
     def failure(self) -> str | None:
         if self.video_only:

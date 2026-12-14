@@ -1,4 +1,3 @@
-import json
 import shutil
 import subprocess
 import time
@@ -63,6 +62,36 @@ def test_the_source_display_shape_survives_the_mux(tmp_path, sar):
     assert shape == ("4:3,64:27" if sar == "4:3" else "1:1,16:9")
 
 
+def test_a_nearly_square_pixel_shape_counts_as_square(tmp_path):
+    from kukkiri.video_io import _pixel_shape, probe
+
+    assert _pixel_shape("1046390400:1046390401") is None and _pixel_shape("1000:1001") is None
+    assert _pixel_shape("1:1") is None and _pixel_shape("0:1") is None and _pixel_shape("N/A") is None
+    assert _pixel_shape("32:27") == (32, 27) and _pixel_shape("64:54") == (32, 27) and _pixel_shape("100:99") == (100, 99)
+    src = tmp_path / "src.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=854x480:rate=24", "-t", "1", "-c:v", "libx264",
+                    "-bsf:v", "h264_metadata=sample_aspect_ratio=1046390400/1046390401", str(src)], check=True)
+    assert probe(src)["sar"] is None
+
+
+def test_a_pixel_shape_too_large_for_16_bits_is_kept_in_the_nearest_terms_that_fit():
+    from kukkiri.video_io import _pixel_shape
+
+    for text in ("65536:49151", "49151:65536"):
+        n, d = _pixel_shape(text)
+        a, b = map(int, text.split(":"))
+        assert max(n, d) <= 65535 and abs(n / d - a / b) < 1e-6 * a / b
+    assert _pixel_shape("100000:1") == (65535, 1) and _pixel_shape("1:1000000") is None
+
+
+def test_the_display_shape_is_given_in_lowest_terms(tmp_path, monkeypatch):
+    import kukkiri.mux as mux
+
+    monkeypatch.setattr(mux, "GrowingMp4", lambda *a, **k: type("G", (), {"stdin": None})())
+    m = LiveMuxer(tmp_path / "src.mp4", tmp_path / "out.mp4", 24, 1.0, sar=(32, 27), size=(720, 480))
+    assert m.final[-2:] == ["-aspect", "16:9"]
+
+
 def test_a_phone_video_keeps_its_rotation(tmp_path):
     from kukkiri.video_io import probe
 
@@ -112,38 +141,6 @@ def _raw(src, path, codec="libx264"):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-nostdin", "-i", str(src), "-an", "-c:v", codec, "-bf", "0",
                     "-f", "hevc" if codec == "libx265" else "h264", str(path)], check=True)
     return path.read_bytes()
-
-
-def test_mux_copies_all_original_subtitles_into_a_section(tmp_path):
-    from kukkiri.video_io import cut_section
-
-    original, restored = tmp_path / "original.mkv", tmp_path / "restored.mkv"
-    srt = tmp_path / "tracks.srt"
-    srt.write_text("1\n00:00:00,100 --> 00:00:00,200\nbefore\n\n"
-                   "2\n00:00:00,500 --> 00:00:01,500\nstart overlap\n\n"
-                   "3\n00:00:02,500 --> 00:00:03,500\nend overlap\n\n"
-                   "4\n00:00:03,750 --> 00:00:04,000\nafter\n")
-    plain = _source(tmp_path / "plain.mp4", 5, ["-c:a", "aac"])
-    subprocess.run(["ffmpeg", "-v", "error", "-i", str(plain), "-i", str(srt), "-map", "0", "-map", "1:s", "-map", "1:s",
-                    "-c", "copy", "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=kor",
-                    "-disposition:s:0", "0", "-disposition:s:1", "forced", str(original)], check=True)
-    section = cut_section(original, tmp_path / "section.mp4", 1, 2)
-    mux = LiveMuxer(section, restored, 25, 2, subtitles=(original, 1))
-    mux.stdin.write(_raw(section, tmp_path / "v.h264"))
-    mux.close()
-
-    def inspect(path):
-        return json.loads(subprocess.check_output(
-            ["ffprobe", "-v", "error", "-select_streams", "s", "-show_entries",
-             "stream=codec_name:stream_tags=language:stream_disposition=default,forced:packet=pts_time,duration_time,data_hash",
-             "-show_data_hash", "md5", "-of", "json", str(path)], text=True))
-
-    before, after = inspect(original), inspect(restored)
-    assert after["streams"] == before["streams"]
-    assert [p["data_hash"] for p in after["packets"]] == [p["data_hash"] for p in before["packets"][2:6]]
-    assert [(float(p["pts_time"]), float(p["duration_time"])) for p in after["packets"]] == [
-        (0, 0.5), (0, 0.5), (1.5, 0.5), (1.5, 0.5),
-    ]
 
 
 @pytest.mark.parametrize("audio", [["-c:a", "ac3"], ["-c:a", "eac3"]])

@@ -50,6 +50,7 @@ class RemasterConfig:
     codec_fitted: bool = False
     ltx_strength: float = 1.0
     bitrate: float | None = None
+    version: str | None = None
 
 
 VR_MAX_BITRATE = 80_000_000
@@ -99,12 +100,12 @@ LTX_WHOLE_MODEL_GB = 31
 LTX_MIN_VRAM_GB = 16
 
 
-def _small_card() -> bool:
+def _small_card(gb: float = 7.5) -> bool:
     if device.pick() is not Device.CUDA:
         return False
     import torch
 
-    return torch.cuda.is_available() and torch.cuda.get_device_properties(0).total_memory < 7.5 * 2**30
+    return torch.cuda.is_available() and torch.cuda.get_device_properties(0).total_memory < gb * 2**30
 
 
 FREE_MARGIN_GB = float(os.environ.get("KUKKIRI_FREE_MARGIN_GB", "0.25"))
@@ -243,11 +244,12 @@ def _check_frame_room(hw: tuple[int, int], window: int) -> None:
 
 
 def _ltx_strength(weights_dir: Path, cfg: RemasterConfig) -> dict:
-    from kukkiri.weights import lora_path
+    from kukkiri.weights import adapter_extra, lora_path
 
-    if cfg.ltx_strength == 1.0:
-        return {}
-    return {"strength": cfg.ltx_strength, "adapter": lora_path(weights_dir)}
+    kw = {"strength": cfg.ltx_strength, "version": cfg.version}
+    if adapter_extra(cfg.version, cfg.ltx_strength):
+        kw["adapter"] = lora_path(weights_dir, cfg.version)
+    return kw
 
 
 def _load_full_frame(weights_dir: Path, cfg: RemasterConfig):
@@ -330,10 +332,20 @@ def _compile_cache_dir(weights_dir: Path) -> Path:
     return cache
 
 
+def _free_previous_models() -> None:
+    import gc
+
+    gc.collect()
+    torch = sys.modules.get("torch")
+    if torch is not None and torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        torch._C._host_emptyCache()
+
+
 def _load_models(weights_dir: Path, cfg: RemasterConfig, threshold: float, batch: int, big: bool = False):
     if os.environ.get("KUKKIRI_KEEP_MODELS") != "1" or (cfg.ltx and _ltx_staged(big)):
         return _build_models(weights_dir, cfg, threshold, batch, big)
-    key = (str(weights_dir), cfg.detector_size, cfg.vr, cfg.ltx, cfg.ltx_min_size, cfg.ltx_strength, threshold, batch)
+    key = (str(weights_dir), cfg.version, cfg.detector_size, cfg.vr, cfg.ltx, cfg.ltx_min_size, cfg.ltx_strength, threshold, batch)
     if key not in _MODEL_CACHE:
         _MODEL_CACHE.clear()
         _MODEL_CACHE[key] = _build_models(weights_dir, cfg, threshold, batch)
@@ -357,7 +369,7 @@ def _build_models(weights_dir: Path, cfg: RemasterConfig, threshold: float, batc
                               device=device.pick().value)
     detector.fast = True
     detector.trt = device.nvidia()
-    small = _small_card()
+    small = _small_card(10.5)
     if small:
         os.environ.setdefault("KUKKIRI_FRAME_BUDGET_GB", "1")
     full = device.half_broken()
@@ -601,7 +613,7 @@ def stream_rate(info: dict, cfg: RemasterConfig, name: str = "", video: Path | N
 def _eta_s(done: int, n_frames: int, since_first_s: float) -> float | None:
     if done <= 32:
         return None
-    return (n_frames - done) / ((done - 1) / max(since_first_s, 1e-3)) * 1.05
+    return max(0.0, n_frames - done) / ((done - 1) / max(since_first_s, 1e-3)) * 1.05
 
 
 def remaster(src: str | Path, dst: str | Path, weights_dir: str | Path, **kwargs) -> RemasterResult:
@@ -609,20 +621,21 @@ def remaster(src: str | Path, dst: str | Path, weights_dir: str | Path, **kwargs
         return _remaster_once(src, dst, weights_dir, **kwargs)
     except SourceTruncated as e:
         logger.warning(f"{e}: retrying from a repaired copy")
-        from kukkiri.video_io import probe
-        from kukkiri.video_io_gpu import repair_source
+        expected, fps = e.expected, e.fps
+    from kukkiri.video_io import probe
+    from kukkiri.video_io_gpu import repair_source
 
-        work = Path(tempfile.mkdtemp(prefix="repair_", dir=str(kwargs["scratch"]) if kwargs.get("scratch") else None))
-        try:
-            repaired = repair_source(Path(src), work, ffmpeg=kwargs.get("ffmpeg", "ffmpeg"))
-            got = int(probe(repaired).get("nb_frames") or 0)
-            if got < e.expected - max(2, round(e.fps)):
-                raise SourceTruncated(got, e.expected, e.fps) from e
-            if kwargs.get("live_dir"):
-                shutil.rmtree(kwargs["live_dir"], ignore_errors=True)
-            return _remaster_once(repaired, dst, weights_dir, **{**kwargs, "original": kwargs.get("original") or src})
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
+    work = Path(tempfile.mkdtemp(prefix="repair_", dir=str(kwargs["scratch"]) if kwargs.get("scratch") else None))
+    try:
+        repaired = repair_source(Path(src), work, ffmpeg=kwargs.get("ffmpeg", "ffmpeg"))
+        got = int(probe(repaired).get("nb_frames") or 0)
+        if got < expected - max(2, round(fps)):
+            raise SourceTruncated(got, expected, fps)
+        if kwargs.get("live_dir"):
+            shutil.rmtree(kwargs["live_dir"], ignore_errors=True)
+        return _remaster_once(repaired, dst, weights_dir, **{**kwargs, "original": kwargs.get("original") or src})
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 STALE_WORK_H = 48
@@ -653,7 +666,7 @@ def _remaster_once(
     original: str | Path | None = None,
     frame_range: tuple[int, int] | None = None,
     part: bool = False,
-    subtitles: tuple[Path, float | None] | None = None,
+    subtitles: str | Path | None = None,
 ) -> RemasterResult:
     _reset_auto_env()
     from kukkiri.mux import LiveMuxer
@@ -694,6 +707,7 @@ def _remaster_once(
         max_bitrate = max(max_bitrate, VR_MAX_BITRATE)
     if progress:
         progress(ProgressEvent(0.0, "preparing", 0, n_frames))
+    _free_previous_models()
     if cfg.full_frame:
         detector, restorer, ltx = None, None, _load_full_frame(weights_dir, cfg)
     else:

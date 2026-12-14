@@ -37,6 +37,63 @@ def pick() -> Device:
     return Device.CUDA
 
 
+GPU_CHOICE_VARS = ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES")
+INTEGRATED_NAME = re.compile(r"Radeon(\s*\(TM\))?\s+(\d{3}M\s+)?Graphics\s*$", re.IGNORECASE)
+GPU_LIST_TIMEOUT_S = 15
+GPU_LIST_MARK = "KUKKIRI_GPUS="
+GPU_LIST_CODE = """
+import json, torch
+gpus = []
+if torch.version.hip is not None:
+    for i in range(torch.cuda.device_count()):
+        p = torch.cuda.get_device_properties(i)
+        gpus.append({"name": p.name, "memory": p.total_memory, "integrated": getattr(p, "is_integrated", None)})
+print(%r + json.dumps(gpus))
+""" % GPU_LIST_MARK
+
+
+def _integrated(gpu: dict) -> bool:
+    return bool(gpu["integrated"]) or bool(INTEGRATED_NAME.search(gpu["name"]))
+
+
+def discrete_gpu(gpus: list[dict]) -> int | None:
+    cards = [i for i, g in enumerate(gpus) if not _integrated(g)]
+    if not gpus or not _integrated(gpus[0]) or not cards:
+        return None
+    return max(cards, key=lambda i: (gpus[i]["memory"], -i))
+
+
+def _amd_gpus() -> list[dict]:
+    import json
+    import subprocess
+
+    out = subprocess.run([sys.executable, "-c", GPU_LIST_CODE], capture_output=True, encoding="utf-8", errors="replace",
+                         stdin=subprocess.DEVNULL, timeout=GPU_LIST_TIMEOUT_S, check=True,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    line = next(line for line in out.splitlines() if line.startswith(GPU_LIST_MARK))
+    return [{"name": str(g["name"]), "memory": int(g["memory"]), "integrated": g["integrated"]}
+            for g in json.loads(line[len(GPU_LIST_MARK):])]
+
+
+def use_discrete_amd_gpu() -> str | None:
+    from kukkiri import _rocm_torch
+
+    if os.environ.get("KUKKIRI_DEVICE") not in (None, "", Device.CUDA.value) or any(v in os.environ for v in GPU_CHOICE_VARS):
+        return None
+    try:
+        if not _rocm_torch():
+            return None
+        gpus = _amd_gpus()
+        use = discrete_gpu(gpus)
+    except Exception:
+        return None
+    if use is None:
+        return None
+    os.environ["HIP_VISIBLE_DEVICES"] = str(use)
+    return (f"AMD: using GPU {use} ({gpus[use]['name']}, {gpus[use]['memory'] / 2**30:.0f} GB); GPU 0 "
+            f"({gpus[0]['name']}) is integrated. Set HIP_VISIBLE_DEVICES to choose another")
+
+
 def rocm() -> bool:
     if pick() is not Device.CUDA:
         return False

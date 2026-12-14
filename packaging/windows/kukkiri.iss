@@ -45,10 +45,10 @@ SetupIconFile=kukkiri.ico
 UninstallDisplayIcon={app}\kukkiri.ico
 WizardStyle=modern
 ArchiveExtraction=enhanced/nopassword
-ExtraDiskSpaceRequired=31138512896
+ExtraDiskSpaceRequired=33285996544
 
 [Messages]
-SelectDirBrowseLabel=kukkiri and the models it downloads on first use (up to about 16 GB for kiyo-ltx) will be stored in this folder. To continue, click Next. If you would like to select a different folder, click Browse.
+SelectDirBrowseLabel=kukkiri and the models it downloads on first use (up to about 17 GB for kiyo-ltx) will be stored in this folder. To continue, click Next. If you would like to select a different folder, click Browse.
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked

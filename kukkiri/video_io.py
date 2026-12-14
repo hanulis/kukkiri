@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
+import math
+import os
 import re
 import subprocess
 from fractions import Fraction
@@ -16,11 +19,13 @@ from kukkiri.errors import FFmpegError
 from kukkiri.constants import DEFAULT_CRF, FRAME_EXT
 from kukkiri.tools import tool
 
+logger = logging.getLogger(__name__)
+
 
 @functools.cache
 def _ffmpeg_version(ffmpeg: str) -> tuple[int, int]:
     try:
-        out = subprocess.run([ffmpeg, "-version"], capture_output=True, text=True, errors="replace", timeout=20).stdout
+        out = subprocess.run([ffmpeg, "-nostdin", "-version"], capture_output=True, text=True, errors="replace", timeout=20).stdout
     except (OSError, subprocess.TimeoutExpired):
         return 0, 0
     m = re.match(r"ffmpeg version n?(\d+)\.(\d+)", out)
@@ -62,6 +67,20 @@ def _run(cmd: list[str]) -> None:
         raise FFmpegError(f"{' '.join(cmd)}\n{proc.stderr[-2000:]}")
 
 
+def _pixel_shape(text: str) -> tuple[int, int] | None:
+    sar = tuple(int(x) for x in text.split(":") if x.isdigit())
+    if len(sar) != 2 or 0 in sar:
+        return None
+    r = Fraction(*sar)
+    if abs(r - 1) <= 0.001:
+        return None
+    small = min(r, 1 / r).limit_denominator(65535)
+    if not small:
+        return None
+    r = small if r < 1 else 1 / small
+    return r.numerator, r.denominator
+
+
 def probe(video: Path) -> dict:
     proc = subprocess.run(
         [
@@ -85,7 +104,6 @@ def probe(video: Path) -> dict:
     j = json.loads(proc.stdout, strict=False)
     s, f = j["streams"][0], j.get("format", {})
     num, den = s["r_frame_rate"].split("/")
-    sar = tuple(int(x) for x in s.get("sample_aspect_ratio", "").split(":") if x.isdigit())
     return {
         "width": int(s["width"]),
         "height": int(s["height"]),
@@ -94,19 +112,9 @@ def probe(video: Path) -> dict:
         "duration": float(f.get("duration") or 0.0),
         "video_duration": float(s.get("duration") or f.get("duration") or 0.0),
         "bit_rate": int(s.get("bit_rate") or f.get("bit_rate") or 0),
-        "sar": sar if len(sar) == 2 and 0 not in sar and sar[0] != sar[1] else None,
+        "sar": _pixel_shape(s.get("sample_aspect_ratio", "")),
         "rotation": next((float(d["rotation"]) for d in s.get("side_data_list", []) if "rotation" in d), 0.0),
     }
-
-
-def subtitle_codecs(video: Path) -> set[str]:
-    proc = subprocess.run(
-        [tool("ffprobe"), "-v", "error", "-select_streams", "s", "-show_entries", "stream=codec_name", "-of", "csv=p=0",
-         str(video)], capture_output=True, text=True,
-    )
-    if proc.returncode != 0:
-        raise FFmpegError(f"ffprobe could not read {Path(video).name}: {proc.stderr.strip()[-300:]}")
-    return set(proc.stdout.split())
 
 
 STANDARD_FPS = (24000 / 1001, 24.0, 25.0, 30000 / 1001, 30.0, 48.0, 50.0, 60000 / 1001, 60.0, 72.0, 90.0, 100.0,
@@ -379,6 +387,99 @@ def decode_frames(video: Path, ffmpeg: str = "ffmpeg") -> np.ndarray:
     return finish_decode(start_decode(video, ffmpeg))
 
 
+MP4_TEXT_SUBTITLES = frozenset({"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"})
+
+
+def subtitle_codecs(video: Path) -> list[str]:
+    proc = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", "s", "-show_entries", "stream=codec_name",
+                           "-of", "json", str(video)], capture_output=True, encoding="utf-8", errors="replace")
+    try:
+        return [s.get("codec_name") or "unknown" for s in json.loads(proc.stdout).get("streams", [])]
+    except ValueError:
+        return []
+
+
+def subtitle_options(codecs: list[str], out: Path, at: int) -> tuple[list[str], int]:
+    flags = ["-disposition:s", "+0"]
+    if Path(out).suffix.lower() == ".mkv":
+        if not codecs:
+            return [], 0
+        opts = ["-map", f"{at}:s", "-map", f"{at}:t?", "-c:s", "copy", "-c:t", "copy"]
+        for i, codec in enumerate(codecs):
+            if codec == "mov_text":
+                opts += [f"-c:s:{i}", "srt"]
+        return opts + flags, 0
+    keep = [i for i, codec in enumerate(codecs) if codec in MP4_TEXT_SUBTITLES]
+    opts = [o for i in keep for o in ("-map", f"{at}:s:{i}")]
+    return opts + (["-c:s", "mov_text", *flags] if keep else []), len(codecs) - len(keep)
+
+
+@functools.cache
+def _shortens_packets(ffmpeg: str) -> bool:
+    try:
+        out = subprocess.run([ffmpeg, "-hide_banner", "-nostdin", "-h", "bsf=setts"], capture_output=True, encoding="utf-8",
+                             errors="replace", timeout=20).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return "duration" in out
+
+
+def subtitle_end(ffmpeg: str, end: float) -> list[str]:
+    at = f"{math.ceil(end * 1000) / 1000:.3f}"
+    clip = ["-bsf:s", f"setts=duration=max(0\\,min(DURATION\\,{at}/TB-PTS))"] if _shortens_packets(ffmpeg) else []
+    return [*clip, "-t", at]
+
+
+SUBTITLE_SLACK_S = 0.25
+
+
+def subtitles_outlast(video: Path, end: float) -> bool:
+    try:
+        proc = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", "s", "-show_entries",
+                               "packet=pts_time,duration_time", "-of", "csv=p=0", str(video)],
+                              capture_output=True, encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    last = 0.0
+    for line in proc.stdout.split():
+        try:
+            last = max(last, sum(float(x) for x in line.split(",")[:2] if x != "N/A"))
+        except ValueError:
+            pass
+    return last > end + SUBTITLE_SLACK_S
+
+
+def add_subtitles(video: Path, source: Path, ffmpeg: str = "ffmpeg", duration: float | None = None) -> bool:
+    video, tmp = Path(video), None
+    try:
+        opts, _ = subtitle_options(subtitle_codecs(source), video, 1)
+        if not opts:
+            return False
+        fd, name = tempfile.mkstemp(prefix=f"{video.stem}.", suffix=video.suffix, dir=video.parent)
+        os.close(fd)
+        tmp = Path(name)
+        os.chmod(tmp, video.stat().st_mode & 0o777)
+        cut = ["-t", f"{duration:.3f}"] if duration else []
+        end = probe(video)["video_duration"]
+        opts += subtitle_end(ffmpeg, end) if end else []
+        proc = subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-nostdin", "-i", str(video), *cut, "-i", str(source),
+                               "-map", "0", "-c", "copy", *opts, "-movflags", "+faststart", str(tmp)],
+                              capture_output=True, encoding="utf-8", errors="replace")
+        if proc.returncode == 0 and not (end and subtitles_outlast(tmp, end)):
+            tmp.replace(video)
+            return True
+        why = proc.stderr.strip()[-300:] if proc.returncode else "a subtitle runs past the end of the video"
+    except (OSError, FFmpegError, ValueError, LookupError) as e:
+        why = str(e)
+    logger.warning(f"could not keep the subtitles; the video is written without them: {why}")
+    try:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return False
+
+
 def encode_frames(
     frames,
     fps: float | Fraction,
@@ -388,7 +489,6 @@ def encode_frames(
     crf: int = DEFAULT_CRF,
     nvenc: bool = False,
     ffmpeg: str = "ffmpeg",
-    subtitles: Path | None = None,
 ) -> Path:
     first = None
     it = iter(frames)
@@ -411,19 +511,10 @@ def encode_frames(
         "-",
     ]
     if audio is not None:
-        cmd += ["-i", str(audio)]
-    if subtitles is not None:
-        cmd += ["-i", str(subtitles)]
-    if audio is not None or subtitles is not None:
-        cmd += ["-map", "0:v:0"]
-    if audio is not None:
         codec = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of",
                                 "csv=p=0", str(audio)], capture_output=True, text=True).stdout.strip()
-        cmd += ["-map", "1:a:0"]
+        cmd += ["-i", str(audio), "-map", "0:v:0", "-map", "1:a:0"]
         cmd += ["-c:a", "copy"] if codec in MP4_AUDIO else ["-c:a", "aac", "-b:a", "192k"]
-    if subtitles is not None:
-        subtitle_input = 2 if audio is not None else 1
-        cmd += ["-map", f"{subtitle_input}:s?", "-c:s", "copy", "-disposition:s", "+0"]
     if duration:
         cmd += ["-t", f"{duration:.6f}"]
     cmd += ["-vf", EVEN + FROM_BGR]

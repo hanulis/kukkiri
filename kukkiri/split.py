@@ -261,6 +261,10 @@ def _release_between_parts() -> None:
         torch.cuda.empty_cache()
 
 
+def _part_out(repeats: list[int] | None, a: int, b: int, done: int) -> int:
+    return sum(repeats[a : min(a + done, b)]) if repeats else done
+
+
 def _short_end_ok(got: int, want: int, i: int, meta: dict) -> bool:
     return i == len(meta["parts"]) - 1 and want - max(2, round(meta["fps"])) <= got <= want
 
@@ -281,7 +285,7 @@ class _Truncated(Exception):
 
 def remaster_split(src, dst, weights_dir, *, config, gpus: list[int], part_minutes: float = 10.0,
                    threshold: float | None = None, ffmpeg: str = "ffmpeg", progress=None, original=None,
-                   section=None, restart: bool = False, subtitles: tuple[Path, float | None] | None = None, **_):
+                   section=None, restart: bool = False, subtitles=None, **_):
     import shutil
 
     job = job_dir(dst)
@@ -322,7 +326,7 @@ def remaster_split(src, dst, weights_dir, *, config, gpus: list[int], part_minut
 
 
 def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpeg, progress, original, section,
-                repaired: int | None, subtitles: tuple[Path, float | None] | None = None):
+                repaired: int | None, subtitles=None):
     import json
     import shutil
     import subprocess
@@ -383,7 +387,7 @@ def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpe
     if not n_src:
         _clear(job)
         return remaster(src, dst, weights_dir, config=cfg, threshold=threshold, ffmpeg=ffmpeg, progress=progress,
-                        original=original, subtitles=subtitles)
+                        subtitles=subtitles, **({"original": original} if original else {}))
     height, width = int(info.get("height") or 0), int(info.get("width") or 0)
     scale_to = None if cfg.vr else _output_size(height, width, cfg.max_pixels)
     if meta is None:
@@ -471,7 +475,7 @@ def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpe
                         done[msg["part"]] = n_out(*bounds[msg["part"]])
                         finished[msg["part"]].set()
                     elif "done" in msg:
-                        progress_parts[msg["part"]] = msg["done"]
+                        progress_parts[msg["part"]] = _part_out(repeats, *bounds[msg["part"]], msg["done"])
                 p.wait()
             if p.returncode == TRUNCATED_EXIT:
                 truncated.append(g)
@@ -523,7 +527,7 @@ def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpe
                 recent.pop(0)
             if rate > 0 and now - recent[0][0] >= 60 and got > recent[0][1]:
                 rate = min(rate, (got - recent[0][1]) / (now - recent[0][0]))
-            eta = (total_out - got) / rate if rate > 0 else None
+            eta = max(0.0, (total_out - got) / rate) if rate > 0 else None
             stage = "remaster" if first else "preparing"
             progress(ProgressEvent(min(99.0, 100.0 * got / max(total_out, 1)), stage, got, total_out, eta))
 

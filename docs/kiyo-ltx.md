@@ -1,10 +1,11 @@
 # kiyo-ltx
 
-`kiyo-ltx-v1` restores with Lightricks' [LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) video diffusion model,
-fine-tuned to restore mosaics, for clearer detail on larger mosaics; small ones still go to kiyo.
+The kiyo-ltx models restore with Lightricks' [LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) video diffusion model,
+fine-tuned to restore mosaics, for clearer detail on larger mosaics; small ones still go to kiyo. `kiyo-ltx-v1.1`
+is recommended; the previous `kiyo-ltx-v1` is still available.
 
 ```
-kukkiri restore input.mp4 --model kiyo-ltx-v1
+kukkiri restore input.mp4 --model kiyo-ltx-v1.1
 ```
 
 ## What it needs
@@ -19,7 +20,7 @@ kukkiri restore input.mp4 --model kiyo-ltx-v1
   may still run out.
 - Cards older than the RTX 30 series (RTX 20, GTX 16) work too, but slowly: they lack bf16 support, so kiyo-ltx
   computes some steps in smaller pieces (about 90 s per 3 s of video on a T4 in our tests).
-- A **15 GB** download on first use (the folder `ltx-v1/` on Hugging Face).
+- About a 17 GB download on first use; later kiyo-ltx updates are much smaller.
 - A few minutes on the first run on a machine, to build its GPU kernels (cached in the weights folder afterwards).
 
 After that, a 10-second 1080p clip takes about 45 seconds on a high-end GPU, including loading the model.
@@ -28,9 +29,7 @@ Videos above 30 fps are restored at 30 fps by default (59.94 becomes 29.97), whi
 the full frame rate at about twice the time. VR with kiyo-ltx needs a GPU with 32 GB ([VR](vr.md)).
 
 `--ltx-strength` (default 1.0, recommended 0.7 to 1.2; **kiyo-ltx strength** in the app) sets how strongly the restoration
-training applies. The published model has it at 1.0; another value downloads the adapter (`kiyo-ltx-v1-lora.safetensors`,
-1.3 GB) once and merges it in at that strength when the model loads, so restoring is just as fast. Lower values invent
-less detail but restore less firmly.
+training applies. Lower values invent less detail but restore less firmly.
 
 ## Install on Linux
 

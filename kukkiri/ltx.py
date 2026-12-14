@@ -299,7 +299,7 @@ def _stream_blocks(blocks: torch.nn.ModuleList, keep: int, device: torch.device)
 
 def _merge_adapter(state: dict, adapter: Path, extra: float, device: torch.device, unmerged: dict | None = None) -> None:
     if not Path(adapter).is_file():
-        raise RuntimeError(f"the kiyo-ltx adapter is missing ({adapter}); it downloads with --ltx-strength")
+        raise RuntimeError(f"the kiyo-ltx adapter is missing ({adapter}); it downloads with the model or --ltx-strength")
     done = 0
     with open(adapter, "rb") as f:
         table, _, base = _header(f)
@@ -493,25 +493,26 @@ class LtxRestorer:
 
     def __init__(self, weights_dir: str | Path, device: str = "cuda", compile: bool = True,
                  resident_blocks: int | None = None, strength: float = 1.0, adapter: Path | None = None,
-                 map_blocks: bool = False) -> None:
+                 map_blocks: bool = False, version: str | None = None) -> None:
         from ltx_core.model.video_vae.memory_efficient_decode import disable_memory_efficient_decode
         from ltx_pipelines.utils.blocks import ImageConditioner, VideoDecoder
 
-        from kukkiri.weights import ltx_paths
+        from kukkiri.weights import adapter_extra, lora_path, ltx_paths
 
-        tr, vae, prompt = ltx_paths(Path(weights_dir))
+        tr, vae, prompt = ltx_paths(Path(weights_dir), version)
+        extra = adapter_extra(version, strength)
         from kukkiri import health
 
         health.pinned.update(bytes=0, refused="")
         self.weights_dir, self.compiled, self.resident_blocks = weights_dir, compile, resident_blocks
-        self.strength, self.adapter, self.map_blocks = strength, adapter, map_blocks
+        self.strength, self.adapter, self.map_blocks, self.version = strength, adapter, map_blocks, version
         self.device, self.dtype = torch.device(device), torch.bfloat16
         older = torch.cuda.get_device_capability(self.device)[0] < 8
         self.vae_dtype = torch.float16 if older else self.dtype
         self.context = load_file(str(prompt))["video_encoding"].to(self.device, self.dtype)
         try:
-            self.model = _load_transformer(tr, self.device, resident_blocks,
-                                           (adapter, strength - 1.0) if strength != 1.0 else None, map_blocks)
+            self.model = _load_transformer(tr, self.device, resident_blocks, (adapter or lora_path(weights_dir, version), extra) if extra else None,
+                                           map_blocks)
         except MemoryError as e:
             raise MemoryError("kiyo-ltx ran out of system memory: on this GPU it keeps part of the model in RAM (up to about "
                               "12 GB). Close other programs, or use kiyo-v4") from e
@@ -565,7 +566,7 @@ class LtxRestorer:
             torch.cuda.empty_cache()
             torch._C._host_emptyCache()
             self.__init__(self.weights_dir, str(self.device), compile=False, resident_blocks=self.resident_blocks,
-                          strength=self.strength, adapter=self.adapter, map_blocks=self.map_blocks)
+                          strength=self.strength, adapter=self.adapter, map_blocks=self.map_blocks, version=self.version)
             self._warming = True
             self._warm_clips(n_frames)
         torch.cuda.synchronize()

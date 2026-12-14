@@ -126,16 +126,16 @@ COLS = ["File", "", "Section", "Status", "Progress", "Speed", "Time left"]
 _TRIM, _SECTION, _STATUS, _PROGRESS, _SPEED, _ETA = range(1, 7)
 
 THEMES = {
-    "light": dict(bg="#f6eedd", card="#fbf6ea", text="#221d1a", muted="#6b6056", rule="#e2d5bc", accent="#d8394f", code="#ede2ca"),
-    "dark": dict(bg="#17130f", card="#1d1813", text="#f1e9e2", muted="#a59a91", rule="#2e2721", accent="#f4606f", code="#231d18"),
+    "light": dict(bg="#f6eedd", card="#fbf6ea", text="#221d1a", muted="#6b6056", rule="#e2d5bc", accent="#d8394f", code="#ede2ca", bar="#f08a96"),
+    "dark": dict(bg="#17130f", card="#1d1813", text="#f1e9e2", muted="#a59a91", rule="#2e2721", accent="#f4606f", code="#231d18", bar="#b8394a"),
 }
 _QSS = """
-QWidget {{ background: {bg}; color: {text}; font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 10pt; }}
+QWidget {{ background: {bg}; color: {text}; font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 10.5pt; }}
 QLineEdit, QPlainTextEdit, QTableWidget {{ background: {card}; border: 1px solid {rule}; border-radius: 6px;
     selection-background-color: {accent}; selection-color: #ffffff; }}
 QLineEdit {{ padding: 5px 8px; }}
 QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {muted}; }}
-QPlainTextEdit {{ padding: 4px; font-family: Consolas, "SF Mono", Menlo, monospace; font-size: 9pt; }}
+QPlainTextEdit {{ padding: 4px; font-family: Consolas, "SF Mono", Menlo, monospace; font-size: 10pt; }}
 QPushButton {{ background: {card}; border: 1px solid {rule}; border-radius: 8px; padding: 6px 16px; font-weight: 600; }}
 QPushButton:hover {{ border-color: {muted}; }}
 QPushButton:pressed {{ background: {code}; }}
@@ -151,8 +151,8 @@ QTableWidget::item:selected {{ background: {code}; color: {text}; }}
 QHeaderView::section {{ background: {code}; color: {muted}; border: none; border-bottom: 1px solid {rule};
     border-right: 1px solid {rule}; padding: 6px; font-weight: 600; }}
 QTableCornerButton::section {{ background: {code}; border: none; }}
-QProgressBar {{ background: {code}; border: none; border-radius: 5px; margin: 5px 8px; color: {text}; font-size: 11px; font-weight: 600; }}
-QProgressBar::chunk {{ background: {accent}; border-radius: 5px; }}
+QProgressBar {{ background: {code}; border: none; border-radius: 5px; margin: 3px 8px; color: {text}; font-size: 10pt; font-weight: 600; }}
+QProgressBar::chunk {{ background: {bar}; border-radius: 5px; }}
 QComboBox {{ background: {card}; border: 1px solid {rule}; border-radius: 6px; padding: 4px 8px; }}
 QComboBox:focus {{ border-color: {muted}; }}
 QComboBox QAbstractItemView {{ background: {card}; selection-background-color: {code}; selection-color: {text}; }}
@@ -400,7 +400,7 @@ def _output_name(job: Job, model: str) -> str:
     return f"{job.src.stem}.kukkiri-{model}.{tag}.mp4"
 
 
-APP_DEFAULT_MODEL = "kiyo-ltx-v1"
+APP_DEFAULT_MODEL = "kiyo-ltx-v1.1"
 
 
 ALL_GPUS = -1

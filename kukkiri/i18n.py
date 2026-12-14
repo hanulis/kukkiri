@@ -336,10 +336,10 @@ _STRINGS = {
         "可以執行（{gb} GB 顯示記憶體），比 32 GB 慢；VR 影片請選擇 {other}",
     ),
     "runs at full speed, VR included": ("VR 포함 최고 속도로 실행", "全速运行，包括 VR", "全速執行，包括 VR"),
-    "{free} GB free on {path}: the {model} download needs about {size}": (
-        "{path}에 {free} GB 여유: {model} 다운로드에 약 {size} 필요",
-        "{path} 可用 {free} GB：{model} 下载约需 {size}",
-        "{path} 可用 {free} GB：{model} 下載約需 {size}",
+    "{free} GB free on {path}: {model} needs about {size} of disk space": (
+        "{path}에 {free} GB 여유: {model}에 약 {size}의 디스크 공간 필요",
+        "{path} 可用 {free} GB：{model} 约需 {size} 磁盘空间",
+        "{path} 可用 {free} GB：{model} 約需 {size} 磁碟空間",
     ),
     "not downloaded yet: the first restore downloads them (about {size})": (
         "아직 다운로드하지 않음: 첫 복원 시 다운로드됩니다 (약 {size})",

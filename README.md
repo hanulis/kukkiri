@@ -73,23 +73,23 @@ nodes (they run an installed kukkiri), plus a core-nodes workflow for the kiyo-l
 
 ## Models
 
-| | kiyo-v4 (default) | kiyo-ltx-v1 |
+| | kiyo-v4 (default) | kiyo-ltx-v1.1 |
 |---|---|---|
 | Best for | speed | the clearest detail on larger mosaics |
 | GPU memory | 6 GB or more (videos above 1080p are restored at 1080p below 8 GB) | 8 GB or more (slower below 32 GB) |
-| First-use download | about 450 MB | about 15 GB |
+| First-use download | about 450 MB | about 17 GB |
 | Speed on a high-end GPU | a 2-minute 720p film in about 20 seconds | a 10-second 1080p clip in about 45 seconds, including loading the model |
 
 Smaller GPUs are slower. The weights are downloaded on first use ([where they go](docs/weights.md)), and the first run
 on a machine takes a few extra minutes to prepare the GPU. kiyo-ltx sends small mosaics to kiyo and the larger ones to
 Lightricks' LTX-2.5 video model, fine-tuned to restore mosaics; its memory modes, system memory needs and licence are
-in [docs/kiyo-ltx.md](docs/kiyo-ltx.md).
+in [docs/kiyo-ltx.md](docs/kiyo-ltx.md). The previous `kiyo-ltx-v1` is still available.
 
 ## Usage
 
 ```
 kukkiri restore input.mp4 -o restored.mp4
-kukkiri restore input.mp4 --model kiyo-ltx-v1
+kukkiri restore input.mp4 --model kiyo-ltx-v1.1
 kukkiri restore movies/ extra.mkv -o restored/                       # several files and folders, one after another
 kukkiri restore input.mp4 -o section.mp4 --start 37:45 --duration 30   # only part of a video
 ```
@@ -99,6 +99,8 @@ file and skips it when there is nothing to restore (already uncensored or alread
 is declined or fails is reported and the rest go on; earlier kukkiri outputs in those folders are left out. Inputs the
 GPU decoder cannot read directly (AVI, WMV, MPEG-TS, ...) are converted to MP4 first.
 
+Subtitles are kept. Image subtitles (e.g. Blu-ray) need an `.mkv` output: `-o restored.mkv`.
+
 The output can be played while it is written (`<name>.part`, renamed when done; in the app, **Watch** opens it in VLC,
 except with kiyo-ltx on GPUs under 15 GB, or under 20 GB for video above 1080p, which write the video only in their last pass). On an NVIDIA GPU, a video of 15
 minutes or more is restored in parts, kept in a `<output>.kukkiri-job` folder until it is done: if the restore is
@@ -107,15 +109,14 @@ twice the output's size on the output's disk.
 
 | Option | |
 |---|---|
-| `--model` | `kiyo-v4` (default), `kiyo-ltx-v1` or `kiyo-v3` |
+| `--model` | `kiyo-v4` (default), `kiyo-ltx-v1.1`, `kiyo-ltx-v1` or `kiyo-v3` |
 | `--sensitivity high` / `low` | `high` also finds faint or small mosaics (and may touch things that are not mosaics), `low` makes fewer false finds |
 | `--max-1080p` | restore sources above 1080p (4K) at 1080p: faster, smaller files |
-| `--ltx-strength 0.7` | kiyo-ltx: how strongly its restoration training applies (default 1.0; 0.7 to 1.2 recommended). Lower invents less detail but restores less firmly; other values download a 1.3 GB file once |
+| `--ltx-strength 0.7` | kiyo-ltx: how strongly its restoration training applies (default 1.0; 0.7 to 1.2 recommended). Lower invents less detail but restores less firmly |
 | `--keep-fps` | kiyo-ltx: keep sources above 30 fps at their full rate (about twice as slow; by default 59.94 becomes 29.97) |
 | `--full-frame` | kiyo-ltx: redraw the whole picture, for mosaics that are not found otherwise (see Limitations) |
 | `--vr sbs` | side-by-side 180° VR video ([details](docs/vr.md)) |
 | `--codec hevc` | HEVC output: about a third smaller at the same quality (`h264`, the default, plays everywhere) |
-| `--copy-subtitle` | Copy all embedded subtitle tracks without re-encoding. The generated filename uses `.mkv` when the tracks cannot be copied to MP4. If you set an output filename with `-o`, choose a container that supports the source subtitle codecs. |
 | `--quality smaller` / `higher` | Output size and quality: `same` (the default) is about the source's bitrate, `smaller` about 0.7x (a little softer), `higher` about 1.5x |
 | `--gpu 1` | restore on another NVIDIA GPU (numbered as `nvidia-smi` lists them) |
 | `--gpus 0,1` / `all` | split each video across several NVIDIA GPUs |
@@ -132,9 +133,8 @@ kukkiri add-mosaic input.mp4
 
 Adds a block mosaic (blocks of about a 36th of the frame height, on a grid fixed to the frame) over the areas
 that are normally censored, written next to the input as `<name>.kukkiri-mosaic.mp4` (or to `-o`). `--block` sets the
-block size in pixels; `--sensitivity high` misses fewer. It needs only the kiyo-v4 weights. It is best effort: a frame
+block size in pixels; `--sensitivity high` misses fewer. Subtitles are kept. It needs only the kiyo-v4 weights. It is best effort: a frame
 the detector misses for longer than a few frames stays uncensored, so check the result before relying on it.
-`--copy-subtitle` also copies embedded subtitles with `add-mosaic`.
 
 ## Limitations
 

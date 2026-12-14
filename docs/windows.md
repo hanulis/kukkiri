@@ -9,7 +9,7 @@ install anything else apart from an up-to-date NVIDIA driver. For AMD GPUs there
 - Windows 10 or 11, 64-bit
 - An NVIDIA GTX 16-series / RTX 20-series or newer GPU with 6 GB of memory or more, and driver 580 or newer
   ([nvidia.com/drivers](https://www.nvidia.com/drivers)), or an AMD GPU ([alpha](#amd-gpus-alpha))
-- About 6 GB of free disk space for kukkiri and kiyo-v4, or about 20 GB with kiyo-ltx, plus room for the restored videos
+- About 6 GB of free disk space for kukkiri and kiyo-v4, or about 23 GB with kiyo-ltx, plus room for the restored videos
 - For kiyo-ltx on a GPU with less than 32 GB of memory: 32 GB of RAM recommended (16 GB can work, slowly, with other programs closed)
 
 ## Install
@@ -73,9 +73,10 @@ will restore. A row can be changed until it starts.
 
 **Advanced…** shows more settings, which kukkiri remembers:
 
-- **Model:** which kiyo model restores. The app starts on `kiyo-ltx-v1` (the clearest detail; about 15 GB, downloaded
+- **Model:** which kiyo model restores. The app starts on `kiyo-ltx-v1.1` (the clearest detail; about 17 GB, downloaded
   the first time it is used) on an NVIDIA GPU with 8 GB or more, and on `kiyo-v4` otherwise or when VR video is turned
-  on. `kiyo-v4` is much faster and runs on any supported GPU; an older one (`kiyo-v3`) is there for comparison.
+  on. `kiyo-v4` is much faster and runs on any supported GPU; the previous `kiyo-ltx-v1` and an older one (`kiyo-v3`)
+  are still available.
 - **Weights folder:** where the models are kept, by default the `models` folder inside the install folder. Change it
   only if you keep the models somewhere else.
 - **Output folder:** where restored videos go. Empty means next to each original.
@@ -86,7 +87,6 @@ will restore. A row can be changed until it starts.
 - **kiyo-ltx strength:** how strongly kiyo-ltx applies its restoration training. 1.0 (the default) is the model as
   published, and 0.7 to 1.2 is the recommended range; lower values invent less detail but restore
   less firmly.
-  Any value other than 1.0 downloads a 1.3 GB file the first time.
 - **Video format:** H.264 plays everywhere; HEVC is about a third smaller at the same quality.
 - **Output quality:** Same as the source (the default) keeps files about the source's size; Smaller files are about 0.7x and a little softer; Higher is about 1.5x.
 - **Restore even if a video looks uncensored:** skips the check described under Restore, for a video it skipped by
@@ -99,7 +99,7 @@ will restore. A row can be changed until it starts.
 
 Click **Start**.
 
-The very first time with a model, kukkiri downloads it (about 15 GB for kiyo-ltx, 450 MB for kiyo-v4; it asks
+The very first time with a model, kukkiri downloads it (about 17 GB for kiyo-ltx, 450 MB for kiyo-v4; it asks
 first) and then prepares it for your GPU, during which the first video stays at **Starting** with no progress. This
 happens once; later runs start much sooner. A dropped download continues where it stopped.
 
@@ -125,7 +125,7 @@ from 0:02 for 5 seconds becomes `party-night.kukkiri-kiyo-v4.0-02_5.mp4`.
 
 ![Originals and restored files side by side](media/windows/output-files.png)
 
-The restored video keeps the original's resolution, frame rate and audio. Pixelated faces are recognised as such and
+The restored video keeps the original's resolution, frame rate, audio and subtitles. Pixelated faces are recognised as such and
 always left as they are.
 
 ## Before/after previews
@@ -191,8 +191,8 @@ Compared with an NVIDIA GPU:
 
 - Restoring is slower: video is decoded and encoded on the CPU, and TensorRT is NVIDIA-only.
 - Long videos are restored in one go: an interrupted restore starts over, and **All GPUs** is not available.
-- With integrated graphics as well, start kukkiri from a Command Prompt with `set HIP_VISIBLE_DEVICES=0` first if it
-  picks the wrong GPU.
+- With an AMD CPU's integrated graphics as well, kukkiri picks the graphics card itself. To choose another GPU, start
+  kukkiri from a Command Prompt after `set HIP_VISIBLE_DEVICES=1` (the GPU's number).
 - kiyo-ltx on a 16 GB card works with 32 GB of RAM and the page file left to Windows (system managed).
 
 Other AMD GPUs are untested. Please report how it runs, with the log, on
@@ -222,7 +222,8 @@ wrong.
 - **The models do not download (no access to huggingface.co):** set a mirror before starting kukkiri, for example
   `setx HF_ENDPOINT https://hf-mirror.com` in a Command Prompt, then restart kukkiri. Or download the model's folder
   from [Hugging Face](https://huggingface.co/treehog/kukkiri/tree/main) by hand into one folder and pick it as
-  **Weights folder** in Advanced.
+  **Weights folder** in Advanced. `kiyo-ltx-v1.1` needs the files of `ltx-v1.1/`, `ltx-v1/` and
+  `shared/ltx-2.5-22b-distilled/`.
 - **"ran out of system memory" with kiyo-ltx:** close other programs and let Windows manage the page file size
   (System Properties → Advanced → Performance Settings → Advanced → Virtual memory).
 - **GPU memory:** kukkiri sets `PYTORCH_CUDA_ALLOC_CONF=garbage_collection_threshold:0.7` so PyTorch hands unused GPU

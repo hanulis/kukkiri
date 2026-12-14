@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -11,8 +12,31 @@ import torch
 import torch.nn.functional as F
 
 from kukkiri.errors import FFmpegError, SourceTruncated
+from kukkiri.tools import tool
 from kukkiri.video_io import FROM_BGR, TO_BGR, frame_rate_mode, probe
 from kukkiri.video_io_gpu import VBR_PEAK, SharedFrameStore
+
+TAIL_S = 3.0
+REORDERED = 2
+
+
+def _lost_at_end(video: Path, lost: int, fps: float) -> bool:
+    try:
+        length = probe(video)["video_duration"]
+        for part in (["-read_intervals", f"{max(0.0, length - TAIL_S):.3f}%+{length + 1:.3f}"], []):
+            proc = subprocess.run([tool("ffprobe"), "-v", "quiet", "-select_streams", "v:0", *part, "-show_entries",
+                                   "frame=best_effort_timestamp_time:stream=start_time", "-of", "json", str(video)],
+                                  capture_output=True, encoding="utf-8", errors="replace")
+            j = json.loads(proc.stdout, strict=False)
+            times = sorted(float(f["best_effort_timestamp_time"]) for f in j.get("frames", []))
+            if times:
+                break
+        n = round((float(j["streams"][0]["start_time"]) + length - times[0]) * fps)
+    except (OSError, FFmpegError, ValueError, LookupError):
+        return False
+    missing = set(range(n)) - {round((t - times[0]) * fps) for t in times}
+    return len(times) + lost == n and len(missing) == lost and min(missing) >= n - lost - REORDERED
+
 
 class FfmpegFrameStore(SharedFrameStore):
 
@@ -65,7 +89,8 @@ class FfmpegFrameStore(SharedFrameStore):
             why = err.read().decode(errors="replace")[-2000:]
             if not got:
                 raise FFmpegError(f"no frames could be read from {self.video.name} ({rc}): {why}")
-            if (rc or why) and got < self._expected:
+            lost = self._expected - got
+            if (rc or why) and lost > 0 and not (lost <= 2 and _lost_at_end(self.video, lost, self._src_fps)):
                 raise SourceTruncated(got, self._expected, self._src_fps)
         finally:
             if p.poll() is None:

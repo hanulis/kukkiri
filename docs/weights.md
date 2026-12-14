@@ -9,11 +9,13 @@ restorer (BasicVSR++, 39 MB) as safetensors, and a second detector for restoring
 `restore/`; the first one does the input check and add-mosaic), checked against the SHA-256 in `kukkiri/weights.py`. They go to a per-user folder
 (`%LOCALAPPDATA%\kukkiri\weights\<version>` on Windows, `~/.cache/kukkiri/weights/<version>` elsewhere), or to the folder in
 `KUKKIRI_WEIGHTS` or `--weights`. The Windows app downloads them on first use into the `models` folder inside the
-folder you installed it to (kiyo-ltx needs about 15 GB there); versions already downloaded to the per-user folder by an
+folder you installed it to (kiyo-ltx needs about 17 GB there); versions already downloaded to the per-user folder by an
 older install stay where they are. To fetch them ahead of time:
 
 ```
 kukkiri download-weights [folder]
 ```
+
+Files that kiyo-ltx versions have in common are kept once, in `shared/` next to the version folders.
 
 TensorRT engines are built into the same folder on the first run, which takes a few minutes and is cached afterwards.

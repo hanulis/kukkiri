@@ -20,10 +20,11 @@ def test_out_of_memory_is_raised(err):
         r.warm(8)
 
 
-def test_other_errors_reload_uncompiled_with_the_same_settings(monkeypatch):
+@pytest.mark.parametrize("version", [None, "ltx-v1", "ltx-v1.1"])
+def test_other_errors_reload_uncompiled_with_the_same_settings(monkeypatch, version):
     r = ltx.LtxRestorer.__new__(ltx.LtxRestorer)
     r.compiled, r.weights_dir, r.device, r.resident_blocks = True, "w", torch.device("cpu"), 0
-    r.strength, r.adapter, r.map_blocks = 0.7, "a", True
+    r.strength, r.adapter, r.map_blocks, r.version = 0.7, "a", True, version
     calls, inits = [], []
 
     def warm_clips(n):
@@ -40,4 +41,5 @@ def test_other_errors_reload_uncompiled_with_the_same_settings(monkeypatch):
     r.warm(8)
     assert calls == [8, 8]
     assert inits == [(("w", "cpu"), {"compile": False, "resident_blocks": 0, "strength": 0.7, "adapter": "a",
-                                     "map_blocks": True})]
+                                     "map_blocks": True, "version": version})]
+

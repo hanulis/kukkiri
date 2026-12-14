@@ -72,6 +72,17 @@ def test_a_second_restore_of_the_same_output_is_refused(tmp_path):
     _unlock(job, _lock(job))
 
 
+def test_a_running_part_is_counted_in_output_frames():
+    from kukkiri.split import _part_out
+
+    repeats = [1, 0, 1, 0, 2, 1, 0, 1, 1, 0]
+    a, b = 2, 8
+    counts = [_part_out(repeats, a, b, done) for done in range(b - a + 3)]
+    assert counts == sorted(counts) and counts[3] == 3 and max(counts) == sum(repeats[a:b])
+    assert sum(repeats[:a]) + max(counts) <= sum(repeats)
+    assert _part_out(None, a, b, 5) == 5
+
+
 def test_only_the_last_part_may_end_a_little_short():
     from kukkiri.split import TRUNCATED_EXIT, _short_end_ok
 

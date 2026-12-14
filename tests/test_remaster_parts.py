@@ -95,3 +95,4 @@ def test_stalled_stream_fails(tmp_path):
 def test_eta_ignores_gpu_preparation_before_the_first_frame():
     assert _eta_s(1001, 10001, 20.0) == pytest.approx(9000 / 50 * 1.05)
     assert _eta_s(32, 10001, 1.0) is None
+    assert _eta_s(10050, 10001, 200.0) == 0

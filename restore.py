@@ -5,7 +5,7 @@
     restore.py --src /19x/Videos/jpn-subtitle/_FAX           (every video in the folder, one after another)
 
 runs   .venv/bin/kukkiri restore /19x/Videos/jpn-subtitle/_FAX/FAX-472.mp4 -o "[LTX]FAX-472.mp4" --model kiyo-ltx-v1 \
-       --copy-subtitle --codec hevc
+       --codec hevc
 in the current folder; if the result's length (mediainfo) is within 5 s of the source's, copies it to
 /19x/Videos/jpn-subtitle-ltx/_FAX/[LTX]FAX-472.mp4 (or to --dest) and deletes the local copy; otherwise
 reports the failure and deletes the result. On success the source then moves to
@@ -29,7 +29,7 @@ MAX_DIFF_S = 5.0
 ORI = "ori"  # originals go to /{top folder}/ori/{series}/
 SUBTITLE_EXTS = {".srt", ".smi"}  # moved to ori along with the source
 VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v", ".ts", ".webm"}
-EXTRA_ARGS = ["--copy-subtitle", "--codec", "hevc"]  # always passed to kukkiri restore
+EXTRA_ARGS = ["--codec", "hevc"]  # always passed to kukkiri restore; it keeps embedded subtitles by itself
 KUKKIRI = Path(__file__).resolve().parent / ".venv" / "bin" / "kukkiri"
 
 

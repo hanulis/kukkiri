@@ -314,3 +314,37 @@ def test_a_live_set_that_fails_does_not_cost_the_restore(tmp_path, caplog, failu
     assert "the live stream stopped" in caplog.text and "the restore goes on" in caplog.text
     final = _streams_of(tmp_path / "o.mp4")
     assert len(final["video"]) == 500 and max(final["audio"]) > 19.8 and m.failure() is None
+
+
+@pytest.mark.parametrize("fps", ["25", "30000/1001"])
+def test_each_fragment_of_a_restore_in_the_app_starts_on_a_keyframe(tmp_path, fps, monkeypatch):
+    from fractions import Fraction
+
+    from kukkiri.mux import fragment_idr_period, partial_path
+    from kukkiri.watch import FragmentIndex
+
+    rate = float(Fraction(fps))
+    monkeypatch.delenv("KUKKIRI_WATCHABLE", raising=False)
+    assert fragment_idr_period(rate) is None
+    monkeypatch.setenv("KUKKIRI_WATCHABLE", "1")
+    src, raw = tmp_path / "src.mp4", tmp_path / "v.h264"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", f"testsrc2=size=320x240:rate={fps}:duration=12",
+                    "-f", "lavfi", "-i", "sine=duration=12", "-pix_fmt", "yuv420p", "-c:a", "aac", str(src)], check=True)
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-nostdin", "-i", str(src), "-an", "-c:v", "libx264", "-bf", "0", "-g",
+                    str(fragment_idr_period(rate)), "-sc_threshold", "0", "-f", "h264", str(raw)], check=True)
+    m = LiveMuxer(src, tmp_path / "o.mp4", rate, 12.0)
+    part = tmp_path / "part.mp4"
+    m.stdin.write(raw.read_bytes())
+    m.growing.close()
+    shutil.copy(partial_path(tmp_path / "o.mp4"), part)
+    m.close()
+    index = FragmentIndex(part)
+    index.update()
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pos,flags", "-of",
+                          "csv=p=0", str(part)], capture_output=True, text=True, check=True).stdout
+    packets = sorted((int(pos), "K" in flags) for pos, flags in (line.split(",")[:2] for line in out.split()))
+    starts = [off for off, _len, _t, complete in index.frags if complete]
+    assert len(starts) >= 5
+    for off, end in zip(starts, starts[1:] + [part.stat().st_size]):
+        first = next(key for pos, key in packets if off <= pos < end)
+        assert first, f"the fragment at {off} starts between keyframes"

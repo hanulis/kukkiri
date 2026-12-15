@@ -178,7 +178,7 @@ def _package_versions() -> str:
 
 
 def _ltx_mode_line(src: Path, cfg) -> str:
-    from kukkiri.remaster import _above_1080p, _ltx_resident_blocks, _ltx_staged
+    from kukkiri.remaster import _above_1080p, _ltx_map_blocks, _ltx_resident_blocks, _ltx_staged
     from kukkiri.video_io import probe
 
     try:
@@ -186,7 +186,7 @@ def _ltx_mode_line(src: Path, cfg) -> str:
     except Exception:
         big = False
     if _ltx_staged(big):
-        return "kiyo-ltx in passes (detect, LTX, then kiyo)"
+        return "kiyo-ltx in passes (detect, LTX, then kiyo)" + (", model blocks read from the model file" if _ltx_map_blocks() else "")
     keep = _ltx_resident_blocks()
     return "kiyo-ltx in one pass, " + ("the whole model on the GPU" if keep is None else
                                        f"{keep} of 48 model blocks on the GPU, the rest streamed from RAM")
@@ -461,11 +461,34 @@ def _made_with(meta: dict) -> str:
     return "made with " + ", ".join(parts)
 
 
+def _patch_info(file: Path) -> int:
+    from kukkiri import patch
+
+    if not file.is_file():
+        print(f"error: {file} was not found", file=sys.stderr)
+        return 1
+    try:
+        meta = patch.read_patch(file)[0]
+    except (Explained, FFmpegError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    src = meta.get("source") or {}
+    print(_made_with(meta) + f" (kukkiri {meta.get('kukkiri', '?')})")
+    print(f"for the original: {src.get('width')}x{src.get('height')}, {src.get('fps')} fps, {src.get('frames')} frames, "
+          f"{src.get('duration')} s, {(src.get('size') or 0) / 1e6:.0f} MB")
+    return 0
+
+
 def _apply(args) -> int:
     import time
 
     from kukkiri import patch
 
+    if args.info:
+        return _patch_info(Path(args.patch or args.original))
+    if not args.patch:
+        print("error: give the original video and the patch file (or --info and a patch file)", file=sys.stderr)
+        return 1
     original, file = Path(args.original), Path(args.patch)
     dst = Path(args.output) if args.output else file.with_name(file.name.removesuffix(patch.SUFFIX) + ".mp4")
     for path in (original, file):
@@ -1058,7 +1081,9 @@ def main(argv: list[str] | None = None) -> None:
     w.add_argument("--ffmpeg", default=tool("ffmpeg"))
     a = sub.add_parser("apply", help="rebuild a restored video from the original and a patch file (restore --patch)")
     a.add_argument("original", help="the original video: the exact file the patch was made from")
-    a.add_argument("patch", help="the patch file (.patch.mkv)")
+    a.add_argument("patch", nargs="?", help="the patch file (.patch.mkv)")
+    a.add_argument("--info", action="store_true", help="only show what the patch was made with and from: "
+                   "kukkiri apply --info <patch>")
     a.add_argument("-o", "--output", help="output video (.mp4, or .mkv; default: the patch's name as .mp4, next to it)")
     a.add_argument("--ffmpeg", default=tool("ffmpeg"), help="ffmpeg binary")
     d = sub.add_parser("download-weights", help="download and verify the model weights")

@@ -141,7 +141,7 @@ watermark in the top right corner and have no sound, ready to share. The restore
 ## Stop, and files that fail
 
 **Watch** plays the video being restored while it is restored: it opens in VLC and keeps playing as the restore goes
-on (double-clicking the row does the same). Without VLC installed, kukkiri says where to get it. With kiyo-ltx on a
+on (double-clicking the row does the same). The arrow next to it opens the video in another player (**Open with…**) or shows the file; without VLC installed, Watch asks which player to open it in. VLC keeps playing as the restore goes on; other players may stop at the end of what is written so far and need reopening. With kiyo-ltx on a
 GPU with less than 15 GB of memory (20 GB for videos above 1080p), the video is restored in three passes and only written in the last one, so Watch
 turns on near the end of each video there.
 

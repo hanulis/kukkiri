@@ -164,13 +164,19 @@ STAGED_SPANS = {"detect": (0.0, 15.0), "ltx": (15.0, 85.0), "remaster": (85.0, 1
 LTX_STAGED_GB = 15
 LTX_STAGED_BIG_GB = 20
 LTX_STAGED_RAM_GB = 24
+LTX_MAP_RAM_GB = 36
 
 
 def _ltx_map_blocks() -> bool:
-    if os.environ.get("KUKKIRI_LTX_MAP") != "1":
-        return False
-    logger.info("kiyo-ltx: the streamed model blocks are read from the model file (KUKKIRI_LTX_MAP=1)")
-    return True
+    env = os.environ.get("KUKKIRI_LTX_MAP")
+    if env in ("0", "1"):
+        why = "KUKKIRI_LTX_MAP=1" if env == "1" else ""
+    else:
+        ram = _windows_ram_gb()
+        why = f"{ram:.0f} GB RAM" if ram is not None and ram <= LTX_MAP_RAM_GB else ""
+    if why:
+        logger.info(f"kiyo-ltx: the streamed model blocks are read from the model file ({why})")
+    return bool(why)
 
 
 def _windows_ram_gb() -> float | None:
@@ -605,16 +611,19 @@ def _uneven(video: Path, fps: float, n_frames: int, duration: float) -> bool:
 
 
 def stream_rate(info: dict, cfg: RemasterConfig, name: str = "", video: Path | None = None) -> tuple[float, int]:
-    from kukkiri.video_io import _cadence_fps, plausible_fps
+    from kukkiri.video_io import STANDARD_FPS, _cadence_fps, _dense_fps, plausible_fps
 
     fps = float(info.get("fps") or 30.0)
     n_frames = int(info.get("nb_frames") or 0)
     duration = float(info.get("video_duration") or 0)
     real = plausible_fps(fps, n_frames, duration, video)
-    if real != fps and video is not None and _cadence_fps(video) is None and _uneven(video, fps, n_frames, duration):
-        while n_frames / duration < fps / 2 * 1.05 and fps > 30 * 1.05:
-            fps /= 2
-        real = fps
+    if real != fps and video is not None and _cadence_fps(video) is None:
+        own = fps if fps <= 1.05 * STANDARD_FPS[-1] else _dense_fps(video)
+        if own and _uneven(video, own, n_frames, duration):
+            fps = own
+            while n_frames / duration < fps / 2 * 1.05 and fps > 30 * 1.05:
+                fps /= 2
+            real = fps
     if real != fps:
         logger.warning(f"{name}: declares {fps:.3f} fps but holds {n_frames} frames over {duration:.0f} s: "
                        f"stamping at {real:.3f}")
@@ -744,7 +753,7 @@ def _remaster_once(
     patch: str | Path | None = None,
 ) -> RemasterResult:
     _reset_auto_env()
-    from kukkiri.mux import LiveMuxer
+    from kukkiri.mux import LiveMuxer, fragment_idr_period
     from kukkiri.geometry import CLIP
     from kukkiri.streaming import (
         CANVAS_SIZE,
@@ -869,7 +878,7 @@ def _remaster_once(
         sar=info.get("sar"), size=(frames.hw[1], frames.hw[0]), rotation=info.get("rotation", 0), codec=cfg.codec,
         subtitles=subtitles,
     )
-    idr_period = mux.idr_period(fps) if live_dir else None
+    idr_period = mux.idr_period(fps) if live_dir else fragment_idr_period(fps)
     writer = None
     if device.nv_video():
         try:

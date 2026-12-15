@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.18.1
+
+### New
+
+- `kukkiri apply --info <patch>` shows what a patch was made with and the original it fits, without applying it
+- Watch in the app has a menu: **Open with…** any player, and **Show in folder**
+
+### Fixes
+
+- kiyo-ltx on Windows PCs with 32 GB of RAM or less no longer runs out of memory on long videos ([#44](https://github.com/treehog2/kukkiri/issues/44), thanks to @zwk1556538514-sketch for the analysis and fix)
+- Watch with VLC on Windows no longer stops early or shows a smeared picture
+- Videos whose file gives a broken frame rate stay in sync with their sound ([#42](https://github.com/treehog2/kukkiri/issues/42))
+
 ## 0.18.0
 
 ### New

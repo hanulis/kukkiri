@@ -12,6 +12,7 @@ from pathlib import Path
 
 SEGMENT_S = 4
 HLS_TIME = SEGMENT_S - 0.1
+FRAGMENT_S = 2
 logger = logging.getLogger(__name__)
 
 
@@ -21,6 +22,10 @@ def exact_frame_times(fps: float) -> tuple[str, list[str]]:
     if sys.platform == "darwin":
         setts += f":duration={r.denominator}/({r.numerator}*TB)"
     return f"{r.numerator}/{r.denominator}", ["-bsf:v", setts]
+
+
+def fragment_idr_period(fps: float) -> int | None:
+    return max(1, round(FRAGMENT_S * fps)) if os.environ.get("KUKKIRI_WATCHABLE") == "1" else None
 
 
 def partial_path(dst: Path) -> Path:
@@ -93,7 +98,7 @@ class GrowingMp4:
             tb = 1 / r
             vin = av.open(self._read, format=codec, options={"framerate": f"{r.numerator}/{r.denominator}"})
             out = av.open(str(out_path), "w", format="mp4",
-                          options={"movflags": "delay_moov+default_base_moof", "frag_duration": "2000000"})
+                          options={"movflags": "delay_moov+default_base_moof+frag_keyframe", "frag_duration": str(FRAGMENT_S * 1000000)})
             # Tags are not copied here; a non-UTF-8 one (e.g. a Shift-JIS comment) must not stop the mux.
             ain = av.open(str(src), metadata_errors="replace")
 

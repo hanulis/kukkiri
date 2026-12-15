@@ -261,8 +261,9 @@ def _release_between_parts() -> None:
         torch.cuda.empty_cache()
 
 
-def _part_out(repeats: list[int] | None, a: int, b: int, done: int) -> int:
-    return sum(repeats[a : min(a + done, b)]) if repeats else done
+def _part_out(repeats: list[int] | None, a: int, b: int, done: int, stride: int = 1) -> int:
+    ka, kb = -(-a // stride), -(-b // stride)
+    return sum(repeats[ka : min(ka + done, kb)]) if repeats else done
 
 
 def _short_end_ok(got: int, want: int, i: int, meta: dict) -> bool:
@@ -403,13 +404,13 @@ def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpe
     bounds = meta["parts"]
     _check_disk(dst, given, job)
     fps_out = fps / stride
-    repeats = frame_repeats(readable, fps_out, n_src, float(info.get("duration") or 0)) if stride == 1 else None
+    repeats = frame_repeats(readable, fps_out, n_src, float(info.get("duration") or 0), stride)
 
     def n_kept(a: int, b: int) -> int:
         return len(range(-(-a // stride) * stride, b, stride))
 
     def n_out(a: int, b: int) -> int:
-        return sum(repeats[a:b]) if repeats else n_kept(a, b)
+        return sum(repeats[-(-a // stride) : -(-b // stride)]) if repeats else n_kept(a, b)
 
     total_out = n_out(0, n_src)
     def whole(i: int) -> bool:
@@ -475,7 +476,7 @@ def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpe
                         done[msg["part"]] = n_out(*bounds[msg["part"]])
                         finished[msg["part"]].set()
                     elif "done" in msg:
-                        progress_parts[msg["part"]] = _part_out(repeats, *bounds[msg["part"]], msg["done"])
+                        progress_parts[msg["part"]] = _part_out(repeats, *bounds[msg["part"]], msg["done"], stride)
                 p.wait()
             if p.returncode == TRUNCATED_EXIT:
                 truncated.append(g)

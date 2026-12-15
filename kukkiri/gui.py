@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QLocale, QProcess, QProcessEnvironment, QSettings, Qt, QTimer, QUrl
-from PySide6.QtGui import QActionGroup, QColor, QDesktopServices, QIcon, QPainter, QPalette, QPen, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QIcon, QPainter, QPalette, QPen, QPixmap
 from kukkiri.cli import LTX_MIN_SIZE_PCT, LTX_MIN_VRAM_GB, VIDEO_EXTS, _seconds, collect_videos
 from kukkiri.constants import DISCORD_INVITES, HF_REPO, PUBLIC_REPO
 from kukkiri.i18n import LANGUAGES, set_language, system_language, tr
@@ -534,7 +534,10 @@ class MainWindow(QMainWindow):
         self.gpu.currentIndexChanged.connect(self._gpu_changed)
         start = saved if saved in MODELS else _default_model(bool(self.settings.value("vr", "")), self.gpus, max(0, self._gpu()))
         self.model.setCurrentIndex(max(0, self.model.findData(start)))
-        self.weights = QLineEdit(self.settings.value("weights", "") or str(default_dir(self._version())))
+        self._migrate_weights_setting()
+        self.weights = QLineEdit(str(self._weights_root()))
+        self.weights_hint = QLabel()
+        self.weights_hint.setStyleSheet("color: palette(placeholder-text);")
         self.model.currentIndexChanged.connect(self._model_changed)
         self.outdir = QLineEdit(self.settings.value("outdir", ""))
         self.sensitivity = QComboBox()
@@ -597,7 +600,7 @@ class MainWindow(QMainWindow):
             box.toggled.connect(lambda on, k=key: self.settings.setValue(k, "true" if on else "false"))
         self._t(self.max_1080p.setText, "Limit to 1080p (faster for 4K videos)")
         self._t(self.skip_check.setText, "Restore even if a video looks uncensored")
-        self._t(self.keep_fps.setText, "Keep 60 fps videos at their full frame rate (kiyo-ltx, about twice as slow)")
+        self._t(self.keep_fps.setText, "Keep videos over 30 fps at their full frame rate (kiyo-ltx, slower)")
         from kukkiri.health import ram_bytes
 
         card_gb = max((gb for _, _, gb in self.gpus), default=0.0)
@@ -652,7 +655,7 @@ class MainWindow(QMainWindow):
             b.clicked.connect(slot)
             profile_row.addWidget(b)
         form = QFormLayout()
-        for key, field in (("Settings profile", profile_row), ("Model", self.model), ("Weights folder", self._with_browse(self.weights, "weights")),
+        for key, field in (("Settings profile", profile_row), ("Model", self.model), ("Weights folder", self._weights_row()),
                            ("Output folder", self._with_browse(self.outdir, "outdir")),
                            ("Detection sensitivity", self.sensitivity), *([] if MAC else [("VR video", self.vr)]),
                            *([] if MAC else [("kiyo-ltx strength", self.ltx_strength), ("kiyo-ltx minimum area size", self.ltx_min_size)]),
@@ -1203,7 +1206,7 @@ class MainWindow(QMainWindow):
         return text.replace(home, "~").replace(home.replace("\\", "/"), "~")
 
     def _system_check(self) -> None:
-        CheckDialog(self, ["-m", "kukkiri", "check", "--weights", self.weights.text(),
+        CheckDialog(self, ["-m", "kukkiri", "check", "--weights", str(self._weights_dir()),
                            "--model", self.model.currentData(),
                            *(["--gpu", "0"] if self._gpu() == ALL_GPUS else self._gpu_args())]).exec()
 
@@ -1228,8 +1231,73 @@ class MainWindow(QMainWindow):
         self.settings.setValue("model", self.model.currentData())
         self.ltx_strength.setEnabled(is_ltx(self._version()))
         self.ltx_min_size.setEnabled(is_ltx(self._version()))
-        if not self.settings.value("weights", ""):
-            self.weights.setText(str(default_dir(self._version())))
+        self._show_weights()
+
+    MODEL_FILE_SUFFIXES = (".safetensors", ".pth", ".onnx", ".part")
+
+
+    def _has_model_files(self, folder: Path) -> bool:
+        try:
+            return folder.is_dir() and any(f.suffix in self.MODEL_FILE_SUFFIXES for f in folder.iterdir())
+        except OSError:
+            return False
+
+    def _choose_weights(self, folder: Path, old: bool = False) -> None:
+        if not old and folder.name in {version_of(m) for m in ALL_MODELS}:
+            self.settings.setValue("weights_root", str(folder.parent))
+            self.settings.remove("weights_single")
+        elif old or self._has_model_files(folder):
+            self.settings.setValue("weights_single", str(folder))
+            self.settings.remove("weights_root")
+        else:
+            self.settings.setValue("weights_root", str(folder))
+            self.settings.remove("weights_single")
+
+    def _migrate_weights_setting(self) -> None:
+        old = self.settings.value("weights", "")
+        if old:
+            self._choose_weights(Path(old), old=True)
+            self.settings.remove("weights")
+
+    def _weights_dir(self) -> Path:
+        single = self.settings.value("weights_single", "")
+        if single:
+            return Path(single)
+        root = self.settings.value("weights_root", "")
+        return Path(root) / self._version() if root else default_dir(self._version())
+
+    def _weights_edited(self) -> None:
+        text = self.weights.text().strip()
+        if text and Path(text) == self._weights_root():
+            self._show_weights()
+            return
+        if not text or Path(text) in (default_dir(self._version()), self._auto_root()):
+            self.settings.remove("weights_root")
+            self.settings.remove("weights_single")
+        else:
+            self._choose_weights(Path(text))
+        self._show_weights()
+
+    def _weights_root(self) -> Path:
+        root = self.settings.value("weights_single", "") or self.settings.value("weights_root", "")
+        return Path(root) if root else self._auto_root()
+
+    def _auto_root(self) -> Path:
+        if os.environ.get("KUKKIRI_WEIGHTS"):
+            return Path(os.environ["KUKKIRI_WEIGHTS"])
+        return default_dir(self._version()).parent
+
+    def _show_weights(self) -> None:
+        self.weights.setText(str(self._weights_root()))
+        self.weights_hint.setText(f"{self.model.currentData()}: {self._weights_dir()}")
+
+    def _weights_row(self) -> QVBoxLayout:
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        col.addLayout(self._with_browse(self.weights, "weights"))
+        col.addWidget(self.weights_hint)
+        self._show_weights()
+        return col
 
     def _set_when(self, value: str) -> None:
         self._when = value
@@ -1350,11 +1418,22 @@ class MainWindow(QMainWindow):
             d = QFileDialog.getExistingDirectory(self, tr("Choose folder"), edit.text() or str(Path.home()))
             if d:
                 edit.setText(d)
-                self.settings.setValue(key, d)
+                if key == "weights":
+                    self._choose_weights(Path(d))
+                    self._show_weights()
+                else:
+                    self.settings.setValue(key, d)
 
         b.clicked.connect(browse)
         if key != "weights":
+            edit.setClearButtonEnabled(True)
             edit.textChanged.connect(lambda text: self.settings.setValue(key, text))
+        else:
+            edit.setClearButtonEnabled(True)
+            edit.editingFinished.connect(self._weights_edited)
+            clear = edit.findChild(QAction, "_q_qlineeditclearaction")
+            if clear is not None:
+                clear.triggered.connect(lambda: (edit.clear(), self._weights_edited(), QTimer.singleShot(0, self._show_weights)))
         row.addWidget(b)
         return row
 
@@ -1497,7 +1576,7 @@ class MainWindow(QMainWindow):
 
 
     def _start_queue(self) -> None:
-        weights = Path(self.weights.text())
+        weights = self._weights_dir()
         if missing(weights, self._version()) and pending_bytes(self._version(), weights):
             msg = tr("kukkiri needs the {model} model weights (about {size}). Download them now into\n{weights}?",
                      model=self.model.currentData(), weights=weights, size=download_size(self._version(), weights))
@@ -1532,7 +1611,7 @@ class MainWindow(QMainWindow):
         while job.output.exists():
             job.output = outdir / _output_name(job, model).replace(".mp4", f" ({n}).mp4")
             n += 1
-        args = ["-m", "kukkiri", "restore", str(job.src), "-o", str(job.output), "--weights", self.weights.text(),
+        args = ["-m", "kukkiri", "restore", str(job.src), "-o", str(job.output), "--weights", str(self._weights_dir()),
                 "--model", model]
         if self.previews.isChecked():
             args.append("--previews")

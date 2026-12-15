@@ -82,3 +82,70 @@ def test_a_corrected_rate_comes_from_the_timestamps_not_the_duration(monkeypatch
     assert plausible_fps(96000 / 1001, 144000, 1015.0, Path("x.mp4")) == 144.0
     monkeypatch.setattr(video_io, "_cadence_fps", lambda v: 143.5)
     assert plausible_fps(96000 / 1001, 144000, 1015.0, Path("x.mp4")) == 143.5
+
+
+def _uneven(path: Path) -> Path:
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=60:duration=15",
+         "-vf", "select='lt(n\\,300)+not(mod(n\\,3))'", "-fps_mode", "passthrough", "-c:v", "libx264",
+         "-video_track_timescale", "60", str(path)],
+        check=True,
+    )
+    return path
+
+
+def test_an_uneven_rate_is_placed_by_its_timestamps_not_stamped_at_the_average(tmp_path):
+    from kukkiri.remaster import RemasterConfig, stream_rate
+
+    path = _uneven(tmp_path / "uneven.mp4")
+    info = probe(path)
+    fps, stride = stream_rate(info, RemasterConfig(ltx=False), path.name, path)
+    assert abs(fps - 60) < 0.5 and stride == 1
+    repeats = frame_repeats(path, fps, info["nb_frames"], info["duration"])
+    assert repeats is not None and abs(sum(repeats) - 15 * 60) <= 3
+
+
+def test_an_uneven_rate_keeps_its_timing_when_1_frame_in_2_is_restored(tmp_path):
+    from kukkiri.remaster import RemasterConfig, stream_rate
+
+    path = _uneven(tmp_path / "uneven.mp4")
+    info = probe(path)
+    fps, stride = stream_rate(info, RemasterConfig(ltx=True), path.name, path)
+    assert stride == 2
+    repeats = frame_repeats(path, fps / stride, info["nb_frames"], info["duration"], stride)
+    assert repeats is not None and len(repeats) == -(-info["nb_frames"] // 2)
+    assert abs(sum(repeats) - 15 * 30) <= 3
+
+
+def _steady(path: Path, rate: int, declared: float) -> tuple[Path, dict]:
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size=64x64:rate={rate}:duration=10",
+         "-c:v", "libx264", str(path)],
+        check=True,
+    )
+    info = dict(probe(path))
+    info["fps"] = declared
+    return path, info
+
+
+def test_a_steady_rate_under_a_wrong_header_keeps_its_own_rate(tmp_path):
+    from kukkiri.remaster import RemasterConfig, stream_rate
+
+    for rate, declared in ((30, 60.0), (144, 96.0)):
+        path, info = _steady(tmp_path / f"c{rate}.mp4", rate, declared)
+        fps, _stride = stream_rate(info, RemasterConfig(ltx=False), path.name, path)
+        assert abs(fps - rate) < 0.5, (rate, fps)
+
+
+def test_unreadable_timestamps_fall_back_to_the_usual_stamping(tmp_path, monkeypatch):
+    from kukkiri.remaster import RemasterConfig, stream_rate
+
+    path = _uneven(tmp_path / "uneven.mp4")
+    info = probe(path)
+
+    def broken(video):
+        raise subprocess.CalledProcessError(1, "ffprobe")
+
+    monkeypatch.setattr(video_io, "_packet_times", broken)
+    fps, _ = stream_rate(info, RemasterConfig(ltx=False), path.name, path)
+    assert fps < 59

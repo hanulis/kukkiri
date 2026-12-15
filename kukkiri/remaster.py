@@ -8,6 +8,7 @@ import os
 import sys
 import queue
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -592,13 +593,24 @@ class _RawPart:
         self.stdin.close()
 
 
+def _uneven(video: Path, fps: float, n_frames: int, duration: float) -> bool:
+    from kukkiri.video_io import frame_repeats
+
+    try:
+        return bool(frame_repeats(video, fps, n_frames, duration))
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return False
+
+
 def stream_rate(info: dict, cfg: RemasterConfig, name: str = "", video: Path | None = None) -> tuple[float, int]:
-    from kukkiri.video_io import plausible_fps
+    from kukkiri.video_io import _cadence_fps, plausible_fps
 
     fps = float(info.get("fps") or 30.0)
     n_frames = int(info.get("nb_frames") or 0)
     duration = float(info.get("video_duration") or 0)
     real = plausible_fps(fps, n_frames, duration, video)
+    if real != fps and video is not None and _cadence_fps(video) is None and _uneven(video, fps, n_frames, duration):
+        real = fps
     if real != fps:
         logger.warning(f"{name}: declares {fps:.3f} fps but holds {n_frames} frames over {duration:.0f} s: "
                        f"stamping at {real:.3f}")
@@ -759,9 +771,12 @@ def _remaster_once(
         raise SourceTruncated(0, n_frames, fps) from e
     n_all = n_frames
     n_frames = len(frames) if frame_range else n_frames or len(frames)
-    repeats = frame_repeats(src, fps, n_all, float(info.get("duration") or 0)) if stride == 1 else None
+    try:
+        repeats = frame_repeats(src, fps, int(info.get("nb_frames") or 0), float(info.get("duration") or 0), stride)
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        repeats = None
     if repeats and frame_range:
-        repeats = repeats[frame_range[0] : frame_range[1]]
+        repeats = repeats[-(-frame_range[0] // stride) : -(-frame_range[1] // stride)]
     n_out = sum(repeats) if repeats else n_frames
     if repeats:
         logger.info(f"variable frame rate: {n_frames} frames over {info.get('duration')} s -> {n_out} at {fps:.3f} fps")

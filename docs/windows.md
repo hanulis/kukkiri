@@ -77,8 +77,10 @@ will restore. A row can be changed until it starts.
   the first time it is used) on an NVIDIA GPU with 8 GB or more, and on `kiyo-v4` otherwise or when VR video is turned
   on. `kiyo-v4` is much faster and runs on any supported GPU; the previous `kiyo-ltx-v1` and an older one (`kiyo-v3`)
   are still available.
-- **Weights folder:** where the models are kept, by default the `models` folder inside the install folder. Change it
-  only if you keep the models somewhere else.
+- **Weights folder:** where the models are kept, by default the `models` folder inside the install folder. Pick
+  another folder to keep them elsewhere: each model gets its own subfolder in it (shown under the field). A folder
+  that already has model files in it, from an older version or downloaded by hand, is used as it is for every model.
+  Clear the field (✕) to go back to the default.
 - **Output folder:** where restored videos go. Empty means next to each original.
 - **Detection sensitivity:** **High** also finds faint or small mosaics, but may touch things that are not mosaics;
   **Low** makes fewer false detections but may miss some. **Normal** suits most videos.
@@ -91,8 +93,9 @@ will restore. A row can be changed until it starts.
 - **Output quality:** Same as the source (the default) keeps files about the source's size; Smaller files are about 0.7x and a little softer; Higher is about 1.5x.
 - **Restore even if a video looks uncensored:** skips the check described under Restore, for a video it skipped by
   mistake.
-- **Keep 60 fps videos at their full frame rate:** kiyo-ltx restores videos above 30 fps at 30 fps by default, which
-  halves the work; this keeps the full rate, at about twice the time.
+- **Keep videos over 30 fps at their full frame rate:** kiyo-ltx restores videos above 30 fps at about 30 fps by
+  default (1 frame in 2 at 60 fps, 1 in 4 at 120), which cuts the work; this keeps the full rate, at about twice the
+  time for 60 fps.
 
 
 ## Restore

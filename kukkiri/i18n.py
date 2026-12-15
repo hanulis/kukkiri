@@ -89,10 +89,10 @@ _STRINGS = {
     "next to each input": ("각 원본 파일 옆", "与原视频相同位置", "與原影片相同位置"),
     "latest": ("최신", "最新", "最新"),
     "best quality, needs an 8 GB GPU": ("최고 품질, 8 GB GPU 필요", "画质最佳，需要 8 GB 显存的 GPU", "畫質最佳，需要 8 GB 顯示記憶體的 GPU"),
-    "Keep 60 fps videos at their full frame rate (kiyo-ltx, about twice as slow)": (
-        "60fps 동영상을 원래 프레임 속도로 유지 (kiyo-ltx, 약 2배 느림)",
-        "60 fps 视频保持原帧率（kiyo-ltx，约慢一倍）",
-        "60 fps 影片保持原影格率（kiyo-ltx，約慢一倍）",
+    "Keep videos over 30 fps at their full frame rate (kiyo-ltx, slower)": (
+        "30fps를 넘는 동영상을 원래 프레임 속도로 유지 (kiyo-ltx, 더 느림)",
+        "30 fps 以上的视频保持原帧率（kiyo-ltx，更慢）",
+        "30 fps 以上的影片保持原影格率（kiyo-ltx，較慢）",
     ),
     "Low RAM mode (kiyo-ltx: for PCs with 32 GB of RAM or less, somewhat slower)": (
         "저RAM 모드 (kiyo-ltx: RAM 32 GB 이하 PC용, 약간 느림)",

@@ -123,12 +123,7 @@ STANDARD_FPS = (24000 / 1001, 24.0, 25.0, 30000 / 1001, 30.0, 48.0, 50.0, 60000 
 
 def _cadence_fps(video: Path) -> float | None:
     try:
-        proc = subprocess.run(
-            [tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of",
-             "csv=p=0", str(video)],
-            capture_output=True, text=True, check=True,
-        )
-        pts = np.unique([float(t) for t in proc.stdout.split() if t not in ("", "N/A")])
+        pts = np.unique(_packet_times(video))
     except (OSError, subprocess.CalledProcessError, ValueError):
         return None
     if len(pts) < 2 or pts[-1] <= pts[0]:
@@ -154,19 +149,26 @@ def plausible_fps(declared: float, n_frames: int, duration: float, video: Path |
     return near if abs(near - avg) <= 0.01 * avg else avg
 
 
-def frame_repeats(video: Path, fps: float, n_frames: int, duration: float) -> list[int] | None:
-    if not (fps and n_frames and duration) or abs(n_frames - duration * fps) <= fps / 2:
-        return None
+@functools.lru_cache(maxsize=4)
+def _packet_times(video: Path) -> tuple[float, ...]:
     proc = subprocess.run(
         [tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0",
          str(video)],
         capture_output=True, text=True, check=True,
     )
-    pts = np.sort([float(t) for t in proc.stdout.split() if t not in ("", "N/A")])
+    return tuple(np.sort([float(t) for t in proc.stdout.split() if t not in ("", "N/A")]))
+
+
+def frame_repeats(video: Path, fps: float, n_frames: int, duration: float, stride: int = 1) -> list[int] | None:
+    kept = -(-n_frames // stride)
+    if not (fps and n_frames and duration) or abs(kept - duration * fps) <= fps / 2:
+        return None
+    pts = np.array(_packet_times(video))
     if len(pts) != n_frames:
         return None
+    pts = pts[::stride]
     slots = np.round((pts - pts[0]) * fps).astype(np.int64)
-    if slots[-1] + 1 > 2 * n_frames:
+    if slots[-1] + 1 > 2 * kept:
         return None
     repeats = np.diff(slots, append=slots[-1] + 1)
     return None if (repeats == 1).all() else repeats.tolist()

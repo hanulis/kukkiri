@@ -693,6 +693,13 @@ def _oom_bytes(text: str, pattern: str) -> float | None:
     return float(m[1]) * _OOM_UNITS[m[2]] if m else None
 
 
+def _gpu_prepared(weights: Path) -> bool:
+    from kukkiri.weights import restore_detector_dir
+
+    engines = any(weights.glob("export_*/*.engine")) or any(restore_detector_dir(weights).glob("export_*/*.engine"))
+    return engines and (half_broken() or any(weights.glob("primary_steps/*.ep")))
+
+
 def _check(args) -> int:
     import json
     import shutil
@@ -788,7 +795,7 @@ def _check(args) -> int:
     else:
         emit("ffmpeg", "fail", "not found")
     if nvidia and not rocm():
-        prepared = any(weights.glob("export_*/*.engine")) and (half_broken() or any(weights.glob("primary_steps/*.ep")))
+        prepared = _gpu_prepared(weights)
         emit("GPU preparation", "ok" if prepared else "info",
              "done" if prepared else "not yet: the first restore takes 10 to 20 minutes longer")
     return 0

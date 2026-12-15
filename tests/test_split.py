@@ -208,3 +208,14 @@ def test_a_worker_whose_coordinator_died_before_it_looked_exits(tmp_path):
                        timeout=20)
     assert r.returncode == 1
 
+
+
+def test_parts_of_a_source_restored_1_frame_in_2_add_up_to_the_whole():
+    from kukkiri.split import _part_out
+
+    stride, n_src = 2, 20
+    repeats = [1, 2, 0, 1, 1, 3, 1, 0, 2, 1]
+    bounds = [(0, 6), (6, 14), (14, 20)]
+    full = [_part_out(repeats, a, b, len(range(a, b, stride)), stride) for a, b in bounds]
+    assert sum(full) == sum(repeats)
+    assert _part_out(repeats, 6, 14, 2, stride) == sum(repeats[3:5])

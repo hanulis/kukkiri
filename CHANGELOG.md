@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.1
+
+### Fixes
+
+- A weights folder you pick now holds every model, each in its own subfolder, so switching models just works. A folder that already has models in it keeps working as before, nothing is downloaded again. Clear the field (✕) to go back to the automatic folder ([#41](https://github.com/treehog2/kukkiri/issues/41))
+- The system check no longer says GPU preparation is not done after a restore ([#39](https://github.com/treehog2/kukkiri/issues/39))
+- Videos with an uneven frame rate stay in sync with their sound ([#42](https://github.com/treehog2/kukkiri/issues/42))
+
 ## 0.17.0
 
 ### New

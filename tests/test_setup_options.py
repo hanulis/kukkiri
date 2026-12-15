@@ -29,3 +29,42 @@ def test_paths_are_left_out(monkeypatch):
 def test_add_mosaic_runs_the_restore_checks(monkeypatch):
     a = _args(monkeypatch, ["add-mosaic", "in.mp4", "-o", "/tmp/out.mp4"])
     assert a.full_frame is False and a.cmd == "add-mosaic"
+
+
+def test_live_is_handed_to_the_restore_as_its_live_folder(monkeypatch, tmp_path, capsys):
+    a = _args(monkeypatch, ["restore", "in.mp4", "--live", str(tmp_path / "live")])
+    assert a.live == str(tmp_path / "live") and "live" not in cli._options(a)
+    assert cli._live_problem(a) is None and cli._split_gpus(a, tmp_path / "in.mp4", tmp_path / "o.mp4", None) is None
+    seen = {}
+
+    def remaster(src, dst, weights, **kw):
+        seen.update(kw)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_small_gpus", lambda args: False)
+    monkeypatch.setattr(cli, "_fit_codec", lambda src, cfg: cfg)
+    monkeypatch.setattr(cli, "_subtitle_source", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "_input_line", lambda *a: "")
+    monkeypatch.setattr(cli, "pick", lambda: cli.Device.CPU)
+    monkeypatch.setenv("KUKKIRI_SPLIT", "0")
+    a.model = "kiyo-v4"
+    with pytest.raises(KeyboardInterrupt):
+        cli._run_remaster(remaster, tmp_path / "in.mp4", tmp_path / "o.mp4", tmp_path, a)
+    assert seen["live_dir"] == tmp_path / "live" and "index.m3u8" in capsys.readouterr().err
+    seen.clear()
+    plain = _args(monkeypatch, ["restore", "in.mp4"])
+    plain.model = "kiyo-v4"
+    with pytest.raises(KeyboardInterrupt):
+        cli._run_remaster(remaster, tmp_path / "in.mp4", tmp_path / "o.mp4", tmp_path, plain)
+    assert "live_dir" not in seen
+
+
+def test_live_is_refused_where_no_live_stream_is_written(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "_gpu_count", lambda: 2)
+    assert "--gpus" in cli._live_problem(_args(monkeypatch, ["restore", "in.mp4", "--live", "x", "--gpus", "0,1"]))
+    assert "one video" in cli._live_problem(_args(monkeypatch, ["restore", "a.mp4", "b.mp4", "--live", "x"]))
+    assert "one video" in cli._live_problem(_args(monkeypatch, ["restore", str(tmp_path), "--live", "x"]))
+    (tmp_path / "f").write_text("")
+    assert "not a folder" in cli._live_problem(_args(monkeypatch, ["restore", "a.mp4", "--live", str(tmp_path / "f")]))
+    assert cli._live_problem(_args(monkeypatch, ["restore", "a.mp4", "--live", "x", "--start", "10"])) is None
+    assert cli._live_problem(_args(monkeypatch, ["restore", "a.mp4"])) is None

@@ -102,10 +102,17 @@ def _power(action: str) -> None:
 
 
 PROFILE_KEYS = ("model", "sensitivity", "vr", "ltx_strength", "ltx_min_size", "codec", "quality", "max_1080p",
-                "skip_check", "keep_fps")
+                "skip_check", "keep_fps", "patch")
+PATCH_REFUSES = {"--start", "--duration", "--vr", "--gpus", "--max-1080p"}
+
+
+def _patch_fits(args: list[str]) -> bool:
+    return not PATCH_REFUSES & set(args)
+
+
 MODELS = [m for m in ALL_MODELS if not (MAC and is_ltx(version_of(m)))]
 
-_PROGRESS_RE = re.compile(r"^(\w+):\s+([\d.]+)%(?:, ([\d.]+) min left(?: in this pass)?)?(?:, (\d+) fps)?")
+_PROGRESS_RE = re.compile(r"^(\w+):\s+([\d.]+)%(?:, ([\d.]+) min left)?(?:, (\d+) fps)?")
 _LOG_NOISE_RE = re.compile(
     r"INVALID INDEX|Unable to load package|^nanobind:|^- (leaked|\.\.\. skipped)"
     r"|rf-detr - (Using a different number of positional encodings|Using patch size|Checkpoint has \d+ classes)"
@@ -595,12 +602,15 @@ class MainWindow(QMainWindow):
         self.max_1080p = QCheckBox()
         self.skip_check = QCheckBox()
         self.keep_fps = QCheckBox()
-        for box, key in ((self.max_1080p, "max_1080p"), (self.skip_check, "skip_check"), (self.keep_fps, "keep_fps")):
+        self.patch = QCheckBox()
+        for box, key in ((self.max_1080p, "max_1080p"), (self.skip_check, "skip_check"), (self.keep_fps, "keep_fps"),
+                         (self.patch, "patch")):
             box.setChecked(self.settings.value(key, "false") == "true")
             box.toggled.connect(lambda on, k=key: self.settings.setValue(k, "true" if on else "false"))
         self._t(self.max_1080p.setText, "Limit to 1080p (faster for 4K videos)")
         self._t(self.skip_check.setText, "Restore even if a video looks uncensored")
         self._t(self.keep_fps.setText, "Keep videos over 30 fps at their full frame rate (kiyo-ltx, slower)")
+        self._t(self.patch.setText, "Also write a patch file (alpha)")
         from kukkiri.health import ram_bytes
 
         card_gb = max((gb for _, _, gb in self.gpus), default=0.0)
@@ -642,6 +652,17 @@ class MainWindow(QMainWindow):
         row.addStretch()
         for widget in (self.resource_heading, info):
             self._t(widget.setToolTip, "Still being tested. If kukkiri runs out of memory, set these back to their defaults.")
+        patch_info = QLabel()
+        patch_info.setPixmap(self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxInformation).pixmap(14, 14))
+        patch_row = QWidget()
+        row = QHBoxLayout(patch_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        row.addWidget(self.patch)
+        row.addWidget(patch_info)
+        row.addStretch()
+        for widget in (self.patch, patch_info):
+            self._t(widget.setToolTip, "Also saves a small file with only what the restore changed. With the same original video, `kukkiri apply` rebuilds the restored video from it on any computer, no GPU needed. Alpha: the format may still change.")
         self.profile = QComboBox()
         self.profile.setMinimumContentsLength(12)
         self._fill_profiles()
@@ -663,6 +684,7 @@ class MainWindow(QMainWindow):
                            ("", self.max_1080p),
                            ("", self.skip_check),
                            ("", self.keep_fps),
+                           ("", patch_row),
                            ("", resource_row),
                            *([] if MAC else [("GPU memory", self.gpu_memory)]), ("RAM", self.ram_limit),
                            *([] if MAC else [("GPU time", self.gpu_time)])):
@@ -1353,7 +1375,8 @@ class MainWindow(QMainWindow):
         return {"model": combo(self.model), "sensitivity": combo(self.sensitivity), "vr": combo(self.vr),
                 "ltx_strength": spin(self.ltx_strength), "ltx_min_size": spin(self.ltx_min_size),
                 "codec": combo(self.codec), "quality": combo(self.quality), "max_1080p": check(self.max_1080p),
-                "skip_check": check(self.skip_check), "keep_fps": check(self.keep_fps)}
+                "skip_check": check(self.skip_check), "keep_fps": check(self.keep_fps),
+                "patch": check(self.patch)}
 
     def _profiles(self) -> dict:
         try:
@@ -1641,6 +1664,11 @@ class MainWindow(QMainWindow):
             args += ["--start", job.start]
         if job.duration:
             args += ["--duration", job.duration]
+        if self.patch.isChecked():
+            if not _patch_fits(args):
+                self.log.appendPlainText(tr("No patch file for this video: it does not work with a section, VR, Limit to 1080p or all GPUs yet."))
+            else:
+                args.append("--patch")
         self._partial = ""
         self._skip_reason = ""
         self._done = False
@@ -1685,9 +1713,8 @@ class MainWindow(QMainWindow):
                     self._log_held = line
                 label = {"remaster": "Restoring", "remux": "Finishing", "preparing": "Preparing",
                          "download": "Downloading weights", "detect": "Finding mosaics",
-                         "ltx": "Restoring with LTX"}.get(stage, stage)
-                left = "{n} min (this pass)" if "in this pass" in line else "{n} min"
-                self._set(self.current, label, pct, tr(left, n=f"{float(eta):.1f}") if eta else "",
+                         "ltx": "Restoring with LTX", "cut": "Cutting section"}.get(stage, stage)
+                self._set(self.current, label, pct, tr("{n} min", n=f"{float(eta):.1f}") if eta else "",
                           f"{fps} fps" if fps else "")
                 continue
             if line.startswith("done:"):

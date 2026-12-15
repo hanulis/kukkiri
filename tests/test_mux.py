@@ -220,3 +220,97 @@ def test_the_muxer_reads_its_pipe_as_never_seekable():
     os.close(w)
     assert not reader.seekable() and reader.read(10) == b"abc" and reader.read(10) == b""
     reader.close()
+
+
+def _streams_of(path, *more):
+    out = subprocess.run(["ffprobe", "-v", "error", *more, "-show_entries", "packet=codec_type,pts_time", "-of", "csv=p=0",
+                          str(path)], capture_output=True, text=True, check=True).stdout
+    times = {}
+    for line in out.split():
+        kind, at = line.split(",")[:2]
+        times.setdefault(kind, []).append(float(at))
+    return times
+
+
+def test_the_live_set_grows_while_the_video_comes_in(tmp_path):
+    src = tmp_path / "src.mp4"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=20",
+                    "-f", "lavfi", "-i", "sine=duration=20", "-c:v", "libx264", "-c:a", "aac", str(src)], check=True)
+    raw = tmp_path / "v.h264"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-nostdin", "-i", str(src), "-an", "-c:v", "libx264", "-bf", "0", "-g",
+                    str(LiveMuxer.idr_period(25.0)), "-keyint_min", "100", "-sc_threshold", "0", "-f", "h264", str(raw)], check=True)
+    live = tmp_path / "live"
+    live.mkdir()
+    for name in ("index.m3u8", "init.mp4", "seg_00042.m4s", "notes.txt"):
+        (live / name).write_text("old")
+    m = LiveMuxer(src, tmp_path / "o.mp4", 25.0, 20.0, live_dir=live)
+    assert sorted(p.name for p in live.iterdir()) in (["notes.txt"], ["init.mp4", "notes.txt"])
+    data = raw.read_bytes()
+    half = len(data) // 2
+    m.stdin.write(data[:half])
+    m.stdin.flush()
+    for _ in range(100):
+        if len(list(live.glob("seg_*.m4s"))) >= 2:
+            break
+        time.sleep(0.1)
+    early = sorted(p.name for p in live.glob("seg_*.m4s"))
+    playlist = (live / "index.m3u8").read_text()
+    assert early[:2] == ["seg_00000.m4s", "seg_00001.m4s"] and len(early) < 5
+    assert "seg_00000.m4s" in playlist and "#EXT-X-ENDLIST" not in playlist and "EVENT" in playlist
+    assert [p.name for p in m.new_files()][:2] == ["init.mp4", "seg_00000.m4s"]
+    one = tmp_path / "one.mp4"
+    one.write_bytes((live / "init.mp4").read_bytes() + (live / "seg_00001.m4s").read_bytes())
+    times = _streams_of(one)
+    assert abs(min(times["video"]) - 4.0) < 0.1 and abs(min(times["audio"]) - 4.0) < 0.1 and max(times["audio"]) > 7.8
+    m.stdin.write(data[half:])
+    m.close()
+    playlist = (live / "index.m3u8").read_text()
+    assert playlist.rstrip().endswith("#EXT-X-ENDLIST") and playlist.count("seg_") == 5 == len(list(live.glob("seg_*.m4s")))
+    assert (live / "notes.txt").read_text() == "old" and not list(live.glob("*.tmp"))
+    picky = ["-extension_picky", "0"] if "extension_picky" in subprocess.run(
+        ["ffprobe", "-hide_banner", "-h", "demuxer=hls"], capture_output=True, text=True).stdout else []
+    whole = _streams_of(live / "index.m3u8", "-allowed_extensions", "ALL", *picky)
+    assert len(whole["video"]) == 500 and max(whole["audio"]) > 19.8
+    final = _streams_of(tmp_path / "o.mp4")
+    assert len(final["video"]) == 500 and max(final["audio"]) > 19.8 and sorted(p.name for p in tmp_path.glob("o.mp4*")) == ["o.mp4"]
+
+
+@pytest.mark.parametrize("failure", ["unwritable", "removed", "not a folder"])
+def test_a_live_set_that_fails_does_not_cost_the_restore(tmp_path, caplog, failure):
+    import logging
+    import os
+
+    src = tmp_path / "src.mp4"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=20",
+                    "-f", "lavfi", "-i", "sine=duration=20", "-c:v", "libx264", "-c:a", "aac", str(src)], check=True)
+    raw = tmp_path / "v.h264"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-nostdin", "-i", str(src), "-an", "-c:v", "libx264", "-bf", "0", "-g",
+                    "100", "-keyint_min", "100", "-sc_threshold", "0", "-f", "h264", str(raw)], check=True)
+    live = tmp_path / "live"
+    if failure == "not a folder":
+        live.write_text("a file")
+    else:
+        live.mkdir()
+    if failure == "unwritable":
+        if os.name == "nt" or os.geteuid() == 0:
+            pytest.skip("the folder cannot be made unwritable here")
+        live.chmod(0o500)
+    data = raw.read_bytes()
+    with caplog.at_level(logging.WARNING):
+        m = LiveMuxer(src, tmp_path / "o.mp4", 25.0, 20.0, live_dir=live)
+        m.stdin.write(data[: len(data) // 2])
+        m.stdin.flush()
+        if failure == "removed":
+            for _ in range(100):
+                if list(live.glob("seg_*.m4s")):
+                    break
+                time.sleep(0.1)
+            shutil.rmtree(live)
+        m.stdin.write(data[len(data) // 2 :])
+        m.close()
+        m.new_files()
+    if failure == "unwritable":
+        live.chmod(0o700)
+    assert "the live stream stopped" in caplog.text and "the restore goes on" in caplog.text
+    final = _streams_of(tmp_path / "o.mp4")
+    assert len(final["video"]) == 500 and max(final["audio"]) > 19.8 and m.failure() is None

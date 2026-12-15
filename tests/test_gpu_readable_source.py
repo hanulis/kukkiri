@@ -137,3 +137,49 @@ def test_rocm_still_converts_field_coded_h264(tmp_path, monkeypatch):
     monkeypatch.setattr(device, "rocm", lambda: True)
     monkeypatch.setattr(video_io_gpu, "_field_coded", lambda video: True)
     assert gpu_readable_source(_clip(tmp_path / "in.mkv"), tmp_path).name == "source_readable.mp4"
+
+
+def _cut(tmp_path, at: str, gop: int = 60) -> Path:
+    src = tmp_path / "long.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=30:duration=6", "-f", "lavfi",
+                    "-i", "sine=duration=6", "-c:v", "libx264", "-g", str(gop), "-pix_fmt", "yuv420p", "-c:a", "aac", str(src)],
+                   check=True)
+    cut = tmp_path / "cut.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", at, "-i", str(src), "-c", "copy", str(cut)], check=True)
+    return cut
+
+
+def _frames(path: Path, *options) -> int:
+    from kukkiri.video_io import frame_rate_mode
+
+    out = subprocess.run(["ffmpeg", "-v", "error", *options, "-i", str(path), "-map", "0:v:0", "-vf", "format=gray",
+                          *frame_rate_mode("ffmpeg", "passthrough"), "-f", "rawvideo", "-"], capture_output=True,
+                         check=True).stdout
+    return len(out) // (64 * 64)
+
+
+def test_a_cut_made_without_re_encoding_is_converted_first(tmp_path, caplog):
+    cut = _cut(tmp_path, "2.5")
+    assert video_io_gpu._unshown_lead(cut) == 15 and video_io_gpu._unshown_lead(tmp_path / "long.mp4") == 0
+    shown = _frames(cut)
+    assert _frames(cut, "-ignore_editlist", "1") == shown + 15
+    with caplog.at_level("WARNING"):
+        out = gpu_readable_source(cut, tmp_path)
+    assert out != cut and "starts with 15 frames it does not show" in caplog.text
+    assert video_io_gpu._unshown_lead(out) == 0 and _frames(out) == _frames(out, "-ignore_editlist", "1") == shown
+    assert _audio_codecs(out) == ["aac"]
+    assert gpu_readable_source(tmp_path / "long.mp4", tmp_path) == tmp_path / "long.mp4"
+
+
+def test_a_single_unshown_frame_is_read_as_is(tmp_path, monkeypatch):
+    src = _clip(tmp_path / "in.mp4")
+    monkeypatch.setattr(video_io_gpu, "_unshown_lead", lambda video: 1)
+    assert gpu_readable_source(src, tmp_path) == src
+    monkeypatch.setattr(video_io_gpu, "_unshown_lead", lambda video: 2)
+    assert gpu_readable_source(src, tmp_path) != src
+
+
+def test_only_the_start_of_the_file_is_looked_at(tmp_path, monkeypatch):
+    cut = _cut(tmp_path, "4.5", gop=150)
+    monkeypatch.setattr(video_io_gpu, "LEAD_PACKETS", 20)
+    assert video_io_gpu._unshown_lead(cut) == 20

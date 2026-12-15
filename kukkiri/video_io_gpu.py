@@ -88,7 +88,22 @@ def _field_coded(video: Path) -> bool:
         return False
 
 
-def gpu_readable_source(video: Path, out_dir: Path, ffmpeg: str = "ffmpeg") -> Path:
+LEAD_PACKETS = 300
+
+
+def _unshown_lead(video: Path) -> int:
+    try:
+        run = subprocess.run(
+            [tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-read_intervals", f"%+#{LEAD_PACKETS}",
+             "-show_entries", "packet=flags", "-of", "csv=p=0", str(video)],
+            capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+    return sum("D" in line for line in run.stdout.split())
+
+
+def gpu_readable_source(video: Path, out_dir: Path, ffmpeg: str = "ffmpeg", only_check: bool = False) -> Path | None:
     streams = subprocess.run(
         [tool("ffprobe"), "-v", "error", "-show_entries", "format=format_name:stream=codec_type,codec_name,pix_fmt", "-of",
          "json", str(video)],
@@ -112,7 +127,16 @@ def gpu_readable_source(video: Path, out_dir: Path, ffmpeg: str = "ffmpeg") -> P
     if audio_ok and not field and device.rocm():
         return Path(video)
     if container_ok and video_ok and audio_ok:
-        return Path(video)
+        lead = _unshown_lead(video) if "mov" in j.get("format", {}).get("format_name", "") else 0
+        if lead <= 1:
+            return Path(video)
+        if only_check:
+            return None
+        logger.warning(f"{Path(video).name}: starts with {lead}{'+' if lead >= LEAD_PACKETS else ''} frames it does not show "
+                       "(a cut made without re-encoding): converting first")
+        video_ok = False
+    if only_check:
+        return None
     out = Path(out_dir) / "source_readable.mp4"
     from kukkiri.video_io import frame_rate_mode
 

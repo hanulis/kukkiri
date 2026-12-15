@@ -167,8 +167,8 @@ def frame_repeats(video: Path, fps: float, n_frames: int, duration: float, strid
     if len(pts) != n_frames:
         return None
     pts = pts[::stride]
-    slots = np.round((pts - pts[0]) * fps).astype(np.int64)
-    if slots[-1] + 1 > 2 * kept:
+    slots = np.floor((pts - pts[0]) * fps + 0.5 + 2e-6 * fps).astype(np.int64)
+    if slots[-1] + 1 > 2 * kept and fps * stride > 1.05 * STANDARD_FPS[-1]:
         return None
     repeats = np.diff(slots, append=slots[-1] + 1)
     return None if (repeats == 1).all() else repeats.tolist()
@@ -199,16 +199,78 @@ def encode_video(frames_dir: Path, fps: float, out: Path, audio: Path | None = N
     return out
 
 
-def cut_section(video: Path, out: Path, start: float, duration: float | None, ffmpeg: str = "ffmpeg") -> Path:
+def _keyframe_before(video: Path, t: float) -> float | None:
+
+    def ask(*what: str) -> list[str]:
+        return subprocess.run([tool("ffprobe"), "-v", "error", *what, "-of", "csv=p=0", str(video)],
+                              capture_output=True, text=True).stdout.split()
+
+    try:
+        *names, t0 = ask("-show_entries", "format=format_name,start_time")[0].replace('"', "").split(",")
+        if "mov" not in names:
+            return None
+        t0 = float(t0)
+        pts, flags = ask("-select_streams", "v:0", "-read_intervals", f"{t0 + t:.6f}%+#1", "-show_entries",
+                         "packet=pts_time,flags")[0].split(",")[:2]
+        key = float(pts) - t0
+    except (IndexError, ValueError):
+        return None
+    return key if "K" in flags and key < t + 0.1 else None
+
+
+def _all_frames_read(video: Path) -> bool:
+    counts = subprocess.run(
+        [tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
+         "stream=nb_frames,nb_read_packets", "-of", "csv=p=0", str(video)],
+        capture_output=True, text=True,
+    ).stdout.strip().split(",")
+    return len(counts) == 2 and counts[0].isdigit() and counts[0] == counts[1]
+
+
+def _run_progress(cmd: list[str], seconds: float, progress) -> None:
+    proc = subprocess.Popen([cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, errors="replace")
+    said = []
+    assert proc.stdout is not None
+    try:
+        for line in proc.stdout:
+            m = re.match(r"(\w+)=(.*)", line)
+            if not m:
+                said.append(line)
+            elif m.group(1) == "out_time_us" and m.group(2).isdigit() and progress and seconds > 0:
+                progress(min(1.0, int(m.group(2)) / 1e6 / seconds))
+    except BaseException:
+        proc.kill()
+        raise
+    if proc.wait() != 0:
+        raise FFmpegError(f"{' '.join(cmd)}\n{''.join(said)[-2000:]}")
+
+
+def cut_section(video: Path, out: Path, start: float, duration: float | None, ffmpeg: str = "ffmpeg",
+                progress=None) -> tuple[Path, float]:
     info = probe(video)
+    key = _keyframe_before(video, start)
+    if key is not None:
+        from kukkiri.video_io_gpu import gpu_readable_source
+
+        length = duration + start - key if duration else max(info["duration"] - key, 0.0)
+        cmd = [ffmpeg, "-y", "-loglevel", "error", "-nostdin", "-ss", f"{key:.6f}", "-i", str(video)]
+        cmd += ["-t", f"{length:.3f}"] if duration else []
+        cmd += ["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", str(out)]
+        try:
+            _run_progress(cmd, length, progress)
+            if gpu_readable_source(out, out.parent, ffmpeg, only_check=True) is not None and _all_frames_read(out):
+                return out, key
+        except FFmpegError:
+            pass
     big = max(int(info.get("width") or 0), int(info.get("height") or 0)) > ENCODE_MAX_SIDE
     vcodec = ["libx265", "-preset", "veryfast", "-crf", "17", "-tag:v", "hvc1"] if big else ["libx264", "-preset", "veryfast", "-crf", "14"]
     cmd = [ffmpeg, "-y", "-loglevel", "error", "-nostdin", "-ss", f"{start:.3f}", "-i", str(video)]
     cmd += ["-t", f"{duration:.3f}"] if duration else []
     cmd += ["-map", "0:v:0", "-map", "0:a:0?", "-c:v", *vcodec]
     cmd += ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
-    _run(cmd)
-    return out
+    _run_progress(cmd, duration or max(info["duration"] - start, 0.0), progress)
+    return out, start
 
 
 def start_decode(video: Path, ffmpeg: str = "ffmpeg") -> dict:

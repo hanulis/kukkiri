@@ -117,6 +117,80 @@ def test_an_uneven_rate_keeps_its_timing_when_1_frame_in_2_is_restored(tmp_path)
     assert abs(sum(repeats) - 15 * 30) <= 3
 
 
+def test_an_uneven_rate_under_half_the_declared_one_is_placed_by_its_timestamps(tmp_path):
+    from kukkiri.remaster import RemasterConfig, stream_rate
+
+    path = tmp_path / "sparse.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=40:duration=120",
+         "-vf", "select='lt(t\\,22)+not(mod(n\\,3))*gt(mod(n\\,30)\\,2)'", "-fps_mode", "passthrough", "-c:v", "libx264",
+         "-video_track_timescale", "40", str(path)],
+        check=True,
+    )
+    info = probe(path)
+    assert info["fps"] == 40.0 and info["nb_frames"] / info["video_duration"] < 20
+    times = video_io._packet_times(path)
+    at_22 = sum(t < 22.0 for t in times)
+    rate = 20.0
+    for ltx in (True, False):
+        fps, stride = stream_rate(info, RemasterConfig(ltx=ltx), path.name, path)
+        assert (fps, stride) == (rate, 1)
+        repeats = frame_repeats(path, fps, info["nb_frames"], info["duration"])
+        assert repeats is not None and len(repeats) == info["nb_frames"] and abs(sum(repeats) - 120 * rate) <= 3
+        assert repeats[:6] == [1, 0] * 3
+        for i in (at_22, len(times) - 1):
+            assert abs(sum(repeats[:i]) / rate - times[i]) < 1.01 / rate
+
+
+def test_a_59_94_start_on_half_its_rate_keeps_every_other_frame(tmp_path):
+    from kukkiri.remaster import RemasterConfig, stream_rate
+
+    path = tmp_path / "sparse_5994.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=60000/1001:duration=45",
+         "-vf", "select='lt(n\\,300)+not(mod(n\\,6))'", "-fps_mode", "passthrough", "-c:v", "libx264",
+         "-video_track_timescale", "60000", str(path)],
+        check=True,
+    )
+    info = probe(path)
+    for ltx in (True, False):
+        fps, stride = stream_rate(info, RemasterConfig(ltx=ltx), path.name, path)
+        assert abs(fps - 30000 / 1001) < 1e-6 and stride == 1
+        repeats = frame_repeats(path, fps, info["nb_frames"], info["duration"])
+        assert repeats[:300] == [1, 0] * 150 and abs(sum(repeats) - 45 * fps) <= 3
+
+
+def test_a_timeline_is_halved_down_to_30_and_no_further(tmp_path):
+    from kukkiri.remaster import RemasterConfig, stream_rate
+
+    for rate, fast, keep, want in ((90, 2, 12, 22.5), (120, 1, 5, 30.0)):
+        path = tmp_path / f"sparse_{rate}.mp4"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size=64x64:rate={rate}:duration=60",
+             "-vf", f"select='lt(t\\,{fast})+not(mod(n\\,{keep}))'", "-fps_mode", "passthrough", "-c:v", "libx264",
+             "-video_track_timescale", str(rate), str(path)],
+            check=True,
+        )
+        info = probe(path)
+        assert info["fps"] == rate
+        for ltx in (True, False):
+            assert stream_rate(info, RemasterConfig(ltx=ltx), path.name, path) == (want, 1)
+        repeats = frame_repeats(path, want, info["nb_frames"], info["duration"])
+        assert repeats is not None and abs(sum(repeats) - 60 * want) <= 3
+
+
+def test_a_constant_rate_is_left_as_it_is(tmp_path):
+    from kukkiri.remaster import RemasterConfig, stream_rate
+
+    path = tmp_path / "constant.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=30000/1001:duration=10",
+                    "-c:v", "libx264", str(path)], check=True)
+    info = probe(path)
+    for ltx in (True, False):
+        assert stream_rate(info, RemasterConfig(ltx=ltx), path.name, path) == (info["fps"], 1)
+        assert frame_repeats(path, info["fps"], info["nb_frames"], info["duration"]) is None
+
+
 def _steady(path: Path, rate: int, declared: float) -> tuple[Path, dict]:
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size=64x64:rate={rate}:duration=10",

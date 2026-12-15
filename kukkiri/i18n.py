@@ -151,6 +151,17 @@ _STRINGS = {
     "High (also finds faint or small mosaics)": (
         "높음 (흐리거나 작은 모자이크도 감지)", "高（也能检测模糊或细小的马赛克）", "高（也能偵測模糊或細小的馬賽克）"),
     "Low (fewer false detections)": ("낮음 (오감지 감소)", "低（减少误检）", "低（減少誤判）"),
+    "Also write a patch file (alpha)": ("패치 파일도 저장 (알파)", "同时生成补丁文件（alpha）", "同時產生修補檔（alpha）"),
+    "Also saves a small file with only what the restore changed. With the same original video, `kukkiri apply` rebuilds the restored video from it on any computer, no GPU needed. Alpha: the format may still change.": (
+        "복원으로 바뀐 부분만 담은 작은 파일도 함께 저장합니다. 같은 원본 동영상이 있으면 `kukkiri apply`가 어떤 컴퓨터에서든 GPU 없이 이 파일로 복원된 동영상을 다시 만듭니다. 알파: 형식이 바뀔 수 있습니다.",
+        "同时保存一个只包含修复所改动内容的小文件。只要有同一个原视频，`kukkiri apply` 就能在任何电脑上用它重新生成修复后的视频，无需 GPU。Alpha：格式仍可能变化。",
+        "同時儲存一個只包含修復所更動內容的小檔案。只要有同一個原始影片，`kukkiri apply` 就能在任何電腦上用它重新產生修復後的影片，不需要 GPU。Alpha：格式仍可能變動。",
+    ),
+    "No patch file for this video: it does not work with a section, VR, Limit to 1080p or all GPUs yet.": (
+        "이 동영상은 패치 파일을 만들지 않습니다: 구간 복원, VR, 1080p로 제한, 모든 GPU 사용과는 아직 함께 쓸 수 없습니다.",
+        "此视频不生成补丁文件：片段修复、VR、限制为 1080p 或使用全部 GPU 时暂不支持。",
+        "此影片不產生修補檔：片段修復、VR、限制為 1080p 或使用全部 GPU 時暫不支援。",
+    ),
     "Limit to 1080p (faster for 4K videos)": ("1080p로 제한 (4K 동영상이 더 빨라짐)", "限制为 1080p（4K 视频更快）",
                                               "限制為 1080p（4K 影片更快）"),
     "Restore even if a video looks uncensored": ("무수정으로 보이는 동영상도 복원", "即使视频看起来没有打码也进行修复",
@@ -188,7 +199,6 @@ _STRINGS = {
         "kukkiri가 그래픽 카드 시간을 얼마나 쓰는지 정합니다. 50%이면 작업한 만큼 쉬어서 게임과 다른 앱이 부드럽게 돌아갑니다. 복원은 더 오래 걸립니다.",
         "kukkiri 占用显卡时间的比例。设为 50% 时，它工作多久就暂停多久，游戏和其他应用保持流畅。修复耗时更长。",
         "kukkiri 佔用顯示卡時間的比例。設為 50% 時，它工作多久就暫停多久，遊戲和其他應用程式保持流暢。修復耗時更長。"),
-    "{n} min (this pass)": ("{n}분 (이번 단계)", "{n} 分钟（本阶段）", "{n} 分鐘（本階段）"),
     "whole video": ("전체 동영상", "整个视频", "整部影片"),
     "from {start}": ("{start}부터", "从 {start} 开始", "從 {start} 開始"),
     "Restore only part of this video": ("이 동영상의 일부만 복원", "只修复此视频的一部分", "只修復此影片的一部分"),

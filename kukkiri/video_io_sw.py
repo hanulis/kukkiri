@@ -133,21 +133,23 @@ class FfmpegFrameStore(SharedFrameStore):
                 self._cv.notify_all()
 
 
+def encoder_args(codec: str, qp: int, max_bitrate: int | None) -> list[str]:
+    hevc = codec == "hevc"
+    if sys.platform == "darwin":
+        vt = ["-c:v", "hevc_videotoolbox"] if hevc else ["-c:v", "h264_videotoolbox", "-profile:v", "high"]
+        return [*vt, *(["-b:v", str(max_bitrate)] if max_bitrate else ["-q:v", "80"])]
+    lib = ["-c:v", "libx265" if hevc else "libx264", "-preset", "veryfast"]
+    if max_bitrate:
+        peak = str(int(max_bitrate * VBR_PEAK))
+        return [*lib, "-b:v", str(int(max_bitrate)), "-maxrate", peak, "-bufsize", peak]
+    return [*lib, "-crf", str(qp + 5 if hevc else qp)]
+
+
 class FfmpegVideoWriter:
 
     def __init__(self, width: int, height: int, fps: float, qp: int, stream, max_bitrate: int | None = None,
                  idr_period: int | None = None, ffmpeg: str = "ffmpeg", codec: str = "h264"):
-        hevc = codec == "hevc"
-        if sys.platform == "darwin":
-            vt = ["-c:v", "hevc_videotoolbox"] if hevc else ["-c:v", "h264_videotoolbox", "-profile:v", "high"]
-            enc = [*vt, *(["-b:v", str(max_bitrate)] if max_bitrate else ["-q:v", "80"])]
-        else:
-            lib = ["-c:v", "libx265" if hevc else "libx264", "-preset", "veryfast"]
-            if max_bitrate:
-                peak = str(int(max_bitrate * VBR_PEAK))
-                enc = [*lib, "-b:v", str(int(max_bitrate)), "-maxrate", peak, "-bufsize", peak]
-            else:
-                enc = [*lib, "-crf", str(qp + 5 if hevc else qp)]
+        enc = encoder_args(codec, qp, max_bitrate)
         cmd = [ffmpeg, "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{width}x{height}", "-r", f"{fps:.6f}",
                "-i", "-", "-vf", FROM_BGR, *enc,
                "-bf", "0", *(["-g", str(idr_period)] if idr_period else []), "-f", codec, "-"]

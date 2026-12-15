@@ -27,6 +27,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
 
     assert probe(src)["nb_frames"] == 50
     assert gpu_readable_source(src, tmp) == src
-    cut = cut_section(src, tmp / "cut.mp4", 0.5, 1.0, ffmpeg=tool("ffmpeg"))
+    cut, _ = cut_section(src, tmp / "cut.mp4", 0.5, 1.0, ffmpeg=tool("ffmpeg"))
     assert probe(cut)["nb_frames"] > 0
     print("bundled ffmpeg / ffprobe smoke test ok")

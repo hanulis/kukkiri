@@ -33,6 +33,7 @@ class RemasterConfig:
     batch: int = 8
     max_pixels: int | None = None
     threshold_scale: float = 1.0
+    sensitivity: str | None = None
     gap: int = 6
     min_length: int = 2
     qp: int = 14
@@ -91,6 +92,7 @@ class RemasterResult:
     output_bytes: int = 0
     tracks: list[tuple[int, int, float]] = field(default_factory=list)
     face_tracks: list[tuple[int, int]] = field(default_factory=list)
+    patch: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -610,6 +612,8 @@ def stream_rate(info: dict, cfg: RemasterConfig, name: str = "", video: Path | N
     duration = float(info.get("video_duration") or 0)
     real = plausible_fps(fps, n_frames, duration, video)
     if real != fps and video is not None and _cadence_fps(video) is None and _uneven(video, fps, n_frames, duration):
+        while n_frames / duration < fps / 2 * 1.05 and fps > 30 * 1.05:
+            fps /= 2
         real = fps
     if real != fps:
         logger.warning(f"{name}: declares {fps:.3f} fps but holds {n_frames} frames over {duration:.0f} s: "
@@ -643,11 +647,69 @@ def remaster(src: str | Path, dst: str | Path, weights_dir: str | Path, **kwargs
         got = int(probe(repaired).get("nb_frames") or 0)
         if got < expected - max(2, round(fps)):
             raise SourceTruncated(got, expected, fps)
-        if kwargs.get("live_dir"):
-            shutil.rmtree(kwargs["live_dir"], ignore_errors=True)
-        return _remaster_once(repaired, dst, weights_dir, **{**kwargs, "original": kwargs.get("original") or src})
+        if kwargs.get("patch"):
+            logger.warning("no patch file is written for a damaged video: it is restored from a repaired copy")
+        r = _remaster_once(repaired, dst, weights_dir, **{**kwargs, "original": kwargs.get("original") or src,
+                                                          "patch": None})
+        if kwargs.get("patch"):
+            _drop_stale_patch(kwargs["patch"])
+        return r
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _patch_refusal(src: Path, cfg: RemasterConfig, copy: bool, section: bool, ffmpeg: str = "ffmpeg") -> str | None:
+    from kukkiri.patch import size_problem, starts_unshown
+    from kukkiri.video_io import probe
+    from kukkiri.video_io_gpu import gpu_readable_source
+
+    if copy:
+        return "a patch file cannot be written for a video that is cut or converted before it is restored"
+    if section or cfg.vr or cfg.full_frame:
+        return "a patch file cannot be written for a split restore, VR or --full-frame yet"
+    info = probe(src)
+    why = size_problem(int(info.get("width") or 0), int(info.get("height") or 0))
+    if why:
+        return why
+    if device.nv_video() and starts_unshown(src):
+        return "it starts with frames it does not show (a cut made without re-encoding)"
+    if gpu_readable_source(src, src.parent, ffmpeg=ffmpeg, only_check=True) is None:
+        return "its format is converted before it is restored"
+    return None
+
+
+def _no_patch(path: str | Path, why: str) -> None:
+    logger.warning(f"no patch file for this video: {why}")
+    _drop_stale_patch(path)
+
+
+def _drop_stale_patch(path: str | Path) -> None:
+    path = Path(path)
+    try:
+        if path.exists():
+            path.unlink()
+            logger.warning(f"removed the earlier patch file {path.name}: it is not of this restore")
+    except OSError as e:
+        logger.warning(f"could not remove the earlier patch file {path.name}, which is not of this restore: delete it "
+                       f"by hand ({e})")
+
+
+def _finish_patch(patcher, failed: list[str], total: int, stride: int) -> str:
+    from kukkiri.patch import fits
+
+    if not failed and total and not fits(patcher.frames, stride, total):
+        patcher.abort()
+        failed.append(f"the restore read {patcher.frames * stride} of the video's {total} frames, so it would not apply")
+    if not failed:
+        try:
+            patcher.close()
+        except (OSError, FFmpegError) as e:
+            failed.append(str(e))
+    if not failed:
+        return str(patcher.path)
+    logger.warning(f"the patch file could not be written; the restored video is complete: {failed[0]}")
+    _drop_stale_patch(patcher.path)
+    return ""
 
 
 STALE_WORK_H = 48
@@ -679,6 +741,7 @@ def _remaster_once(
     frame_range: tuple[int, int] | None = None,
     part: bool = False,
     subtitles: str | Path | None = None,
+    patch: str | Path | None = None,
 ) -> RemasterResult:
     _reset_auto_env()
     from kukkiri.mux import LiveMuxer
@@ -701,6 +764,12 @@ def _remaster_once(
     batch, gap, min_length, qp = cfg.batch, cfg.gap, cfg.min_length, cfg.qp
     bitrate_factor, min_bitrate, max_bitrate = cfg.bitrate_factor, cfg.min_bitrate, cfg.max_bitrate
     src, dst, weights_dir = Path(src), Path(dst), Path(weights_dir)
+    if patch:
+        why = _patch_refusal(src, cfg, bool(original), bool(part or frame_range), ffmpeg)
+        if why and (original or part or frame_range or cfg.vr or cfg.full_frame):
+            raise Explained(why)
+        if why:
+            patch = _no_patch(patch, why)
     work = Path(tempfile.mkdtemp(prefix="kukkiri_", dir=str(scratch) if scratch else None))
     readable = gpu_readable_source(src, work, ffmpeg=ffmpeg)
     info = probe(readable)
@@ -740,6 +809,8 @@ def _remaster_once(
 
     t2 = time.time()
     scale_to = None if cfg.vr else _output_size(height, int(info.get("width") or 0), cfg.max_pixels)
+    if patch and scale_to:
+        patch = _no_patch(patch, "it is restored at a smaller size than its own")
     if stride > 1:
         logger.info(f"{fps:.3f} fps source: restoring 1 frame in {stride} ({fps / stride:.3f} fps out)")
         fps, n_frames = fps / stride, -(-n_frames // stride)
@@ -811,6 +882,16 @@ def _remaster_once(
     if writer is None:
         writer = FfmpegVideoWriter(frames.hw[1], frames.hw[0], fps, qp, mux.stdin, max_bitrate=cap, idr_period=idr_period,
                                    ffmpeg=ffmpeg, codec=cfg.codec)
+    patcher = None
+    if patch:
+        from kukkiri import __version__
+        from kukkiri.patch import FFMPEG_READER, GPU_READER, PatchWriter, identity, pack_repeats
+
+        patcher = PatchWriter(Path(patch), frames.hw[1], frames.hw[0], fps, {
+            "kukkiri": __version__, "model": f"kiyo-{cfg.version}" if cfg.version else None, "source": identity(src),
+            "fps": fps, "stride": stride, "repeats": pack_repeats(repeats), "sensitivity": cfg.sensitivity,
+            "ltx_strength": cfg.ltx_strength if cfg.ltx else None, "ltx_min_size": cfg.ltx_min_size if cfg.ltx else None,
+            "reader": FFMPEG_READER if isinstance(frames, FfmpegFrameStore) else GPU_READER}, ffmpeg=ffmpeg)
     done = 0
     span = [0.0, 100.0]
     last = [0.0]
@@ -837,6 +918,17 @@ def _remaster_once(
                 pct = span[0] + (span[1] - span[0]) * done / n_frames
                 progress(ProgressEvent(pct, "remaster", done, n_frames, eta))
 
+    patch_failed: list[str] = []
+
+    def layer_sink(fi, layer):
+        if patch_failed:
+            return
+        try:
+            patcher.write(layer, repeats[fi] if repeats and fi < len(repeats) else 1)
+        except (OSError, FFmpegError) as e:
+            patch_failed.append(str(e))
+            patcher.abort()
+
     source = producer = None
     try:
         if detector and detector.trt and not hasattr(detector, "_trt_ctx"):
@@ -853,6 +945,8 @@ def _remaster_once(
 
             span[:] = STAGED_SPANS["remaster"]
             t_pass, last_event, first_done, clip_frames = [time.time()], [0.0], [None], [0, 0]
+            detect_s = [0.0]
+            d_lo, d_hi = STAGED_SPANS["detect"]
 
             from kukkiri import health
 
@@ -869,8 +963,10 @@ def _remaster_once(
                 if stage == "ltx" and k >= 2 and first_done[0] and clip_frames[0] > first_done[0][1]:
                     t1, f1 = first_done[0]
                     eta = (clip_frames[1] - clip_frames[0]) * (now - t1) / (clip_frames[0] - f1)
+                    eta += detect_s[0] * (span[1] - span[0]) / (d_hi - d_lo)
                 elif stage == "detect" and k > 32:
                     eta = (n - k) * (now - t_pass[0]) / k
+                    eta += n * (now - t_pass[0]) / k * (100.0 - hi) / (hi - lo)
                 progress(ProgressEvent(lo + (hi - lo) * k / n, stage, k, n, eta))
 
             pass_progress("detect", 0, n_frames)
@@ -886,6 +982,7 @@ def _remaster_once(
                                 lambda k, n: pass_progress("detect", k, n))
             if "error" in pstats:
                 raise pstats["error"]
+            detect_s[0] = time.time() - t_pass[0]
             detector = plan_frames = None
             staged.release_gpu()
             if progress:
@@ -933,7 +1030,8 @@ def _remaster_once(
             )
         if producer:
             producer.start()
-            touched = restore_stream(source, frames, restorer, sink, min_ahead=window)
+            touched = restore_stream(source, frames, restorer, sink, min_ahead=window,
+                                     layer_sink=layer_sink if patcher else None)
             producer.join()
         if "error" in pstats:
             raise pstats["error"]
@@ -955,6 +1053,8 @@ def _remaster_once(
         if producer is not None:
             producer.join(timeout=30)
         writer.abort()
+        if patcher and not patch_failed:
+            patcher.abort()
         why = mux.failure()
         mux.kill()
         shutil.rmtree(work, ignore_errors=True)
@@ -978,7 +1078,13 @@ def _remaster_once(
 
     if progress:
         progress(ProgressEvent(99.0, "remux", n_frames, n_frames, 5.0))
-    mux.close()
+    try:
+        mux.close()
+    except BaseException:
+        if patcher and not patch_failed:
+            patcher.abort()
+        raise
+    patch_written = _finish_patch(patcher, patch_failed, int(info.get("nb_frames") or 0), stride) if patcher else ""
     publish_live()
     shutil.rmtree(work, ignore_errors=True)
     if progress:
@@ -1001,4 +1107,5 @@ def _remaster_once(
         output_bytes=dst.stat().st_size,
         tracks=tracks,
         face_tracks=faces,
+        patch=patch_written,
     )

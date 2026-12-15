@@ -148,7 +148,18 @@ def _match_mean_blocks() -> float:
         return MATCH_MEAN_BLOCKS
 
 
-def _blend_frame_gpu(fi: int, tracks: "list[Track]", acc: dict, frame: np.ndarray, frame_hw) -> bool:
+def _layer_over(layer: dict, rect, crop, m, frame_hw) -> None:
+    import torch
+
+    if not layer:
+        layer["color"] = torch.zeros((3, *frame_hw), device=crop.device)
+        layer["alpha"] = torch.zeros((1, *frame_hw), device=crop.device)
+    x0, y0, x1, y1 = rect
+    for name, over in (("color", crop), ("alpha", 1.0)):
+        layer[name][:, y0:y1, x0:x1] = layer[name][:, y0:y1, x0:x1] * (1.0 - m) + over * m
+
+
+def _blend_frame_gpu(fi: int, tracks: "list[Track]", acc: dict, frame: np.ndarray, frame_hw, layer: dict | None = None) -> bool:
     import torch
 
     touched = False
@@ -182,12 +193,16 @@ def _blend_frame_gpu(fi: int, tracks: "list[Track]", acc: dict, frame: np.ndarra
             region = frame[y0:y1, x0:x1].permute(2, 0, 1).float()
             if fix and sigma > 0:
                 crop = _match_local_mean(crop, region, valid, sigma)
+            if layer is not None:
+                _layer_over(layer, rect, crop, m, frame_hw)
             frame[y0:y1, x0:x1] = (region * (1.0 - m) + crop * m).round().clamp(0, 255).to(torch.uint8).permute(1, 2, 0)
             touched = True
             continue
         region = torch.from_numpy(np.ascontiguousarray(frame[y0:y1, x0:x1])).to(crop.device).permute(2, 0, 1).float()
         if fix and sigma > 0:
             crop = _match_local_mean(crop, region, valid, sigma)
+        if layer is not None:
+            _layer_over(layer, rect, crop, m, frame_hw)
         out = (region * (1.0 - m) + crop * m).round().clamp(0, 255).to(torch.uint8).permute(1, 2, 0).contiguous()
         frame[y0:y1, x0:x1] = out.cpu().numpy()
         touched = True
@@ -276,7 +291,7 @@ def _hand_back_idle() -> None:
     _idle_last[0] = now
     torch.cuda.empty_cache()
 
-def restore_stream(source: JobSource, frames, restorer, sink, min_ahead: int = 2 * CLIP) -> set[int]:
+def restore_stream(source: JobSource, frames, restorer, sink, min_ahead: int = 2 * CLIP, layer_sink=None) -> set[int]:
     pending, by_frame = source.pending, source.by_frame
     frame_hw = getattr(frames, "hw", None) or frames[0].shape[:2]
     acc: dict = {}
@@ -307,8 +322,12 @@ def restore_stream(source: JobSource, frames, restorer, sink, min_ahead: int = 2
             t0 = _time.time()
             with source.lock:
                 trs = by_frame.pop(nxt, ())
-            if trs and _blend_frame_gpu(nxt, sorted(trs, key=lambda t: (nxt in t.fade, t.start, t.track_id)), acc, f, frame_hw):
+            layer = {} if layer_sink else None
+            if trs and _blend_frame_gpu(nxt, sorted(trs, key=lambda t: (nxt in t.fade, t.start, t.track_id)), acc, f, frame_hw,
+                                        layer):
                 touched.add(nxt)
+            if layer_sink:
+                layer_sink(nxt, layer)
             t1 = _time.time()
             sink(nxt, f)
             tstats["blend"] += t1 - t0

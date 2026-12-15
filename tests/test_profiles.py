@@ -65,3 +65,16 @@ def test_none_follows_the_language(window):
         setter(gui.tr(key))
     assert window.profile.itemText(0) == gui.tr("(none)") != "(none)"
     set_language("en")
+
+
+def test_a_patch_file_is_left_out_with_the_options_the_restore_refuses_it_with():
+    from types import SimpleNamespace
+
+    from kukkiri.cli import _patch_problem
+
+    assert gui._patch_fits(["restore", "a.mp4", "--model", "kiyo-v4", "--gpu", "1"])
+    assert not gui._patch_fits(["restore", "a.mp4", "--max-1080p"])
+    refused = _patch_problem(SimpleNamespace(patch=True, start="1", duration="2", vr="sbs", full_frame=False, gpus="all",
+                                             max_1080p=True))
+    assert all(flag in refused for flag in gui.PATCH_REFUSES)
+    assert not gui._NOISE_RE.search("kukkiri.remaster: no patch file for this video: its format is converted before it is restored")

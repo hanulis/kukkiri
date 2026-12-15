@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.18.0
+
+### New
+
+- `kukkiri estimate <file>` says how long a restore will take, learnt from past restores on your computer (rough until one has run)
+- `--live <folder>` writes a live stream of the restore (HLS) while it runs, to watch it in a browser or VLC
+- Patch files (alpha): `--patch` also writes a small file holding only what the restore changed; `kukkiri apply` rebuilds the restored video from the original and the patch, on any computer, no GPU needed. In the app: **Also write a patch file** under Advanced
+
+### Fixes
+
+- The time left now covers the whole restore when kiyo-ltx runs in passes on smaller GPUs, not just the current pass
+- Videos cut without re-encoding no longer play out of sync with their sound
+- `--start` no longer re-encodes the rest of the video first: an mp4 section is cut in seconds, from the keyframe just before the start; other formats show the cut's progress ([#43](https://github.com/treehog2/kukkiri/issues/43))
+- Videos whose frame rate varies a lot (e.g. a busy intro, then few frames per second) stay in sync with their sound ([#42](https://github.com/treehog2/kukkiri/issues/42))
+
 ## 0.17.1
 
 ### Fixes

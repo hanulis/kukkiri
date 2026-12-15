@@ -91,7 +91,7 @@ in [docs/kiyo-ltx.md](docs/kiyo-ltx.md). The previous `kiyo-ltx-v1` is still ava
 kukkiri restore input.mp4 -o restored.mp4
 kukkiri restore input.mp4 --model kiyo-ltx-v1.1
 kukkiri restore movies/ extra.mkv -o restored/                       # several files and folders, one after another
-kukkiri restore input.mp4 -o section.mp4 --start 37:45 --duration 30   # only part of a video
+kukkiri restore input.mp4 -o section.mp4 --start 37:45 --duration 30   # only part (mp4: from the keyframe before)
 ```
 
 Without `-o` the result goes next to the input as `<name>.kukkiri-<model>.mp4`. Before restoring, kukkiri samples the
@@ -116,6 +116,7 @@ twice the output's size on the output's disk.
 | `--keep-fps` | kiyo-ltx: keep sources above 30 fps at their full rate (about twice as slow; by default 59.94 becomes 29.97) |
 | `--full-frame` | kiyo-ltx: redraw the whole picture, for mosaics that are not found otherwise (see Limitations) |
 | `--vr sbs` | side-by-side 180° VR video ([details](docs/vr.md)) |
+| `--patch` | also write a small patch file; `kukkiri apply` rebuilds the restored video from it and the original, no GPU needed (alpha, [details](docs/patches.md)) |
 | `--codec hevc` | HEVC output: about a third smaller at the same quality (`h264`, the default, plays everywhere) |
 | `--quality smaller` / `higher` | Output size and quality: `same` (the default) is about the source's bitrate, `smaller` about 0.7x (a little softer), `higher` about 1.5x |
 | `--gpu 1` | restore on another NVIDIA GPU (numbered as `nvidia-smi` lists them) |

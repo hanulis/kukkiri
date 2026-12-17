@@ -73,7 +73,7 @@ nodes (they run an installed kukkiri), plus a core-nodes workflow for the kiyo-l
 
 ## Models
 
-| | kiyo-v4 (default) | kiyo-ltx-v1.1 |
+| | kiyo-v4 (default) | kiyo-ltx-v1.2 |
 |---|---|---|
 | Best for | speed | the clearest detail on larger mosaics |
 | GPU memory | 6 GB or more (videos above 1080p are restored at 1080p below 8 GB) | 8 GB or more (slower below 32 GB) |
@@ -83,13 +83,13 @@ nodes (they run an installed kukkiri), plus a core-nodes workflow for the kiyo-l
 Smaller GPUs are slower. The weights are downloaded on first use ([where they go](docs/weights.md)), and the first run
 on a machine takes a few extra minutes to prepare the GPU. kiyo-ltx sends small mosaics to kiyo and the larger ones to
 Lightricks' LTX-2.5 video model, fine-tuned to restore mosaics; its memory modes, system memory needs and licence are
-in [docs/kiyo-ltx.md](docs/kiyo-ltx.md). The previous `kiyo-ltx-v1` is still available.
+in [docs/kiyo-ltx.md](docs/kiyo-ltx.md). The earlier `kiyo-ltx-v1.1` and `kiyo-ltx-v1` are still available.
 
 ## Usage
 
 ```
 kukkiri restore input.mp4 -o restored.mp4
-kukkiri restore input.mp4 --model kiyo-ltx-v1.1
+kukkiri restore input.mp4 --model kiyo-ltx-v1.2
 kukkiri restore movies/ extra.mkv -o restored/                       # several files and folders, one after another
 kukkiri restore input.mp4 -o section.mp4 --start 37:45 --duration 30   # only part (mp4: from the keyframe before)
 ```
@@ -109,7 +109,7 @@ twice the output's size on the output's disk.
 
 | Option | |
 |---|---|
-| `--model` | `kiyo-v4` (default), `kiyo-ltx-v1.1`, `kiyo-ltx-v1` or `kiyo-v3` |
+| `--model` | `kiyo-v4` (default), `kiyo-ltx-v1.2`, `kiyo-ltx-v1.1`, `kiyo-ltx-v1` or `kiyo-v3` |
 | `--sensitivity high` / `low` | `high` also finds faint or small mosaics (and may touch things that are not mosaics), `low` makes fewer false finds |
 | `--max-1080p` | restore sources above 1080p (4K) at 1080p: faster, smaller files |
 | `--ltx-strength 0.7` | kiyo-ltx: how strongly its restoration training applies (default 1.0; 0.7 to 1.2 recommended). Lower invents less detail but restores less firmly |

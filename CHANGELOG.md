@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.19.0
+
+### New
+
+- New model kiyo-ltx-v1.2: more stable restorations. With kiyo-ltx-v1.1 already downloaded, it is a download of about 1.3 GB.
+- New detector (detector v2): incremental improvement on finding more mosaics; used by every model, a one-time download of about 206 MB. `--detector v1` keeps the previous one
+- Restored videos record in their `comment` tag which kukkiri version, model and settings made them
+- `--live` now works with videos of 15 minutes or more restored in parts, and with `--gpus`: an interrupted restore resumes, and its live stream with it
+
+### Fixes
+
+- kiyo-ltx on GPUs with 12 to 20 GB keeps part of the model on the card instead of copying all of it for every clip: faster, most of all where copies to the GPU are slow
+
 ## 0.18.1
 
 ### New

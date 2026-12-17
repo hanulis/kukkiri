@@ -1,17 +1,18 @@
 # kiyo-ltx
 
 The kiyo-ltx models restore with Lightricks' [LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) video diffusion model,
-fine-tuned to restore mosaics, for clearer detail on larger mosaics; small ones still go to kiyo. `kiyo-ltx-v1.1`
-is recommended; the previous `kiyo-ltx-v1` is still available.
+fine-tuned to restore mosaics, for clearer detail on larger mosaics; small ones still go to kiyo. `kiyo-ltx-v1.2`
+is recommended: it invents hands and fingers much less often. The earlier `kiyo-ltx-v1.1` and `kiyo-ltx-v1` are still
+available.
 
 ```
-kukkiri restore input.mp4 --model kiyo-ltx-v1.1
+kukkiri restore input.mp4 --model kiyo-ltx-v1.2
 ```
 
 ## What it needs
 
 - A GPU with at least **8 GB** of memory. Below 32 GB it keeps part of the model in system memory and streams it to
-  the GPU as needed: the same result, but slower (about 1.5x on a 24 GB card, 1.75x on 16 GB, in our tests). Below
+  the GPU as needed: the same result, but slower (about 1.5x on a 24 GB card, 1.75x on 16 GB). Below
   15 GB (20 GB for video above 1080p) it also runs in three passes (find the mosaics, restore the large ones with LTX, then the small ones and the
   video), so the models are never on the GPU together; it needs about 8 GB free, so close other GPU programs on an
   8 GB card. It stops with a message on less than 7.5 GB.
@@ -19,7 +20,7 @@ kukkiri restore input.mp4 --model kiyo-ltx-v1.1
   runs in the three passes too, which worked with 16 GB of RAM but left nothing free: close other programs first; it
   may still run out.
 - Cards older than the RTX 30 series (RTX 20, GTX 16) work too, but slowly: they lack bf16 support, so kiyo-ltx
-  computes some steps in smaller pieces (about 90 s per 3 s of video on a T4 in our tests).
+  computes some steps in smaller pieces (about 90 s per 3 s of video on a T4).
 - About a 17 GB download on first use; later kiyo-ltx updates are much smaller.
 - A few minutes on the first run on a machine, to build its GPU kernels (cached in the weights folder afterwards).
 

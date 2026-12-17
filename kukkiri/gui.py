@@ -412,7 +412,7 @@ def _output_name(job: Job, model: str) -> str:
     return f"{job.src.stem}.kukkiri-{model}.{tag}.mp4"
 
 
-APP_DEFAULT_MODEL = "kiyo-ltx-v1.1"
+APP_DEFAULT_MODEL = "kiyo-ltx-v1.2"
 
 
 ALL_GPUS = -1

@@ -4,7 +4,7 @@
     restore.py --src /19x/Videos/jpn-subtitle/_FAX/FAX-472.mp4
     restore.py --src /19x/Videos/jpn-subtitle/_FAX           (every video in the folder, one after another)
 
-runs   .venv/bin/kukkiri restore /19x/Videos/jpn-subtitle/_FAX/FAX-472.mp4 -o "[LTX]FAX-472.mp4" --model kiyo-ltx-v1.1 \
+runs   .venv/bin/kukkiri restore /19x/Videos/jpn-subtitle/_FAX/FAX-472.mp4 -o "[LTX]FAX-472.mp4" --model kiyo-ltx-v1.2 \
        --codec hevc
 in the current folder; if the result's length (mediainfo) is within 5 s of the source's, copies it to
 /19x/Videos/jpn-subtitle-ltx/_FAX/[LTX]FAX-472.mp4 (or to --dest) and deletes the local copy; otherwise
@@ -24,7 +24,7 @@ from pathlib import Path
 
 DEST_ROOT = Path("/19x/Videos/jpn-subtitle-ltx")
 PREFIX = "[LTX]"
-DEFAULT_MODEL = "kiyo-ltx-v1.1"
+DEFAULT_MODEL = "kiyo-ltx-v1.2"
 MAX_DIFF_S = 5.0
 ORI = "ori"  # originals go to /{top folder}/ori/{series}/
 SUBTITLE_EXTS = {".srt", ".smi"}  # moved to ori along with the source

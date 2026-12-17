@@ -12,3 +12,16 @@ def test_staged_blocks_by_card_size():
 def test_staged_blocks_override(monkeypatch):
     monkeypatch.setenv("KUKKIRI_LTX_RESIDENT_BLOCKS", "7")
     assert remaster._ltx_staged_resident_blocks() == 7
+    assert remaster._ltx_staged_resident_blocks(big=True) == 7
+
+
+def test_no_staged_blocks_above_1080p(monkeypatch):
+    import types
+
+    import torch
+
+    for k in ("KUKKIRI_LTX_RESIDENT_BLOCKS", "KUKKIRI_GPU_MEMORY_GB"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda *a: types.SimpleNamespace(total_memory=int(15.5 * 2**30)))
+    assert remaster._ltx_staged_resident_blocks() == 24
+    assert remaster._ltx_staged_resident_blocks(big=True) == 0

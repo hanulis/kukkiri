@@ -237,10 +237,12 @@ LTX_STAGED_BASE_GB = 9
 LTX_BLOCK_GB = 0.27
 
 
-def _ltx_staged_resident_blocks() -> int:
+def _ltx_staged_resident_blocks(big: bool = False) -> int:
     env = os.environ.get("KUKKIRI_LTX_RESIDENT_BLOCKS")
     if env:
         return int(env)
+    if big:
+        return 0
     import torch
 
     from kukkiri import limits
@@ -440,7 +442,7 @@ def _build_models(weights_dir: Path, cfg: RemasterConfig, threshold: float, batc
                                 "libraries (nvcuvid, nvidia-encode) are not available here. In Docker, the container needs the "
                                 "driver's video capability (NVIDIA_DRIVER_CAPABILITIES with video, and a host that provides it)")
             restorer.ltx = None
-            restorer.make_ltx = lambda: LtxRestorer(weights_dir, compile=compile_ok, resident_blocks=_ltx_staged_resident_blocks(),
+            restorer.make_ltx = lambda: LtxRestorer(weights_dir, compile=compile_ok, resident_blocks=_ltx_staged_resident_blocks(big),
                                                     map_blocks=_ltx_map_blocks(),
                                                     **_ltx_strength(weights_dir, cfg))
         else:

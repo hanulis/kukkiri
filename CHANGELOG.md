@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.1
+
+### Fixes
+
+- kiyo-ltx no longer runs out of GPU memory on videos above 1080p on GPUs with 12 to 20 GB ([#58](https://github.com/treehog2/kukkiri/issues/58))
+
 ## 0.19.0
 
 ### New

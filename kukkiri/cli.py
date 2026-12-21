@@ -651,7 +651,8 @@ def _run_remaster(remaster, src: Path, dst: Path, weights: Path, args, original:
         from kukkiri.split import remaster_split
 
         _free_previous_models()
-        minutes = float(os.environ.get("KUKKIRI_SPLIT_MINUTES", SPLIT_PART_MIN))
+        minutes = PASSES_PART_MIN if _ltx_in_passes(src, cfg) else SPLIT_PART_MIN
+        minutes = float(os.environ.get("KUKKIRI_SPLIT_MINUTES", minutes))
         remaster = partial(remaster_split, gpus=gpus, part_minutes=minutes, original=original, section=section,
                            restart=getattr(args, "restart", False))
     from kukkiri.mux import partial_path
@@ -720,6 +721,15 @@ def _run_remaster(remaster, src: Path, dst: Path, weights: Path, args, original:
 
 SPLIT_PART_MIN = 10
 SPLIT_FROM_MIN = 15
+PASSES_PART_MIN = 30
+PASSES_FROM_MIN = 45
+
+
+def _ltx_in_passes(src: Path, cfg) -> bool:
+    from kukkiri.remaster import _above_1080p, _ltx_staged
+    from kukkiri.video_io import probe
+
+    return cfg.ltx and _ltx_staged(_above_1080p(probe(src), cfg))
 
 
 def _split_gpus(args, src: Path, dst: Path, cfg) -> list[int | None] | None:
@@ -737,14 +747,14 @@ def _split_gpus(args, src: Path, dst: Path, cfg) -> list[int | None] | None:
     from kukkiri.video_io import probe
 
     info = probe(src)
-    if cfg.ltx:
-        from kukkiri.remaster import _above_1080p, _ltx_staged
-
-        if _ltx_staged(_above_1080p(info, cfg)):
-            return None
+    passes = _ltx_in_passes(src, cfg)
+    if passes and cfg.full_frame:
+        return None
     if job_dir(dst).exists() and not getattr(args, "restart", False):
         return [args.gpu]
-    return [args.gpu] if float(info.get("duration") or 0) >= SPLIT_FROM_MIN * 60 else None
+    if passes and os.environ.get("KUKKIRI_SPLIT") != "1":
+        return None
+    return [args.gpu] if float(info.get("duration") or 0) >= (PASSES_FROM_MIN if passes else SPLIT_FROM_MIN) * 60 else None
 
 
 def _parse_gpus(spec: str) -> list[int]:
@@ -987,6 +997,12 @@ _RAN = [False]
 
 
 def main(argv: list[str] | None = None) -> None:
+    from kukkiri import portable
+
+    portable.setup()
+    from kukkiri import portable
+
+    portable.setup()
     p = argparse.ArgumentParser(prog="kukkiri", description="Restore mosaic-censored video, or add mosaics.")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("restore", help="restore videos")

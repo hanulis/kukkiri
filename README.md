@@ -18,7 +18,7 @@ normally censored.
 ## Requirements
 
 - An NVIDIA GTX 16-series / RTX 20-series or newer GPU (compute capability 7.5+) and driver 580 or newer, an AMD
-  Radeon RX 7900 / 7800 / 7700 or RX 9070 / 9060 on Windows or Linux ([alpha](docs/windows.md#amd-gpus-alpha)),
+  Radeon RX 7900 / 7800 / 7700 or RX 9070 / 9060 on Windows or Linux (and the graphics of recent Ryzen processors on Windows) ([alpha](docs/windows.md#amd-gpus-alpha)),
   or an Apple Silicon Mac ([experimental](#mac-apple-silicon-experimental))
 - With pip: Python 3.10+ and `ffmpeg` on the `PATH` (the Windows app includes both)
 
@@ -102,10 +102,11 @@ GPU decoder cannot read directly (AVI, WMV, MPEG-TS, ...) are converted to MP4 f
 Subtitles are kept. Image subtitles (e.g. Blu-ray) need an `.mkv` output: `-o restored.mkv`.
 
 The output can be played while it is written (`<name>.part`, renamed when done; in the app, **Watch** opens it in VLC,
-except with kiyo-ltx on GPUs under 15 GB, or under 20 GB for video above 1080p, which write the video only in their last pass). On an NVIDIA GPU, a video of 15
+except with kiyo-ltx on smaller GPUs, where it restores in passes and writes the video only in the last one; see [kiyo-ltx](docs/kiyo-ltx.md)). On an NVIDIA GPU, a video of 15
 minutes or more is restored in parts, kept in a `<output>.kukkiri-job` folder until it is done: if the restore is
 interrupted, run the same command again and it carries on from the last finished part. The folder needs up to about
-twice the output's size on the output's disk.
+twice the output's size on the output's disk. On those smaller GPUs kiyo-ltx needs temporary files: about 22 GB per hour of
+video (`KUKKIRI_SPLIT=1`: about half, in parts, slower).
 
 | Option | |
 |---|---|

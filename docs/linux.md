@@ -76,7 +76,7 @@ before posting.
 - `--max-1080p` restores videos above 1080p at 1080p.
 - `KUKKIRI_FRAME_BUDGET_GB=1` holds fewer decoded frames on the GPU (the default is 6 GB, less on small GPUs and in
   kiyo-ltx's passes).
-- `KUKKIRI_LTX_STAGED=1` runs kiyo-ltx in separate passes (detection, kiyo-ltx, then kiyo), as on GPUs under 15 GB (under 20 GB for video above 1080p).
+- `KUKKIRI_LTX_STAGED=1` runs kiyo-ltx in separate passes (detection, kiyo-ltx, then kiyo), as on GPUs under 12 GB (under 16 GB for video above 1080p); `KUKKIRI_LTX_STAGED=0` keeps it in one pass, also after running out of GPU memory.
 
 ## GPU memory
 

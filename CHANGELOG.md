@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.19.4
+
+### New
+
+- The app keeps its list of videos when it is closed: the next time it opens, the list is back with what is finished, stopped or failed, and Start goes on with the rest. The arrow on **Remove** has **Remove finished videos**
+
+### Fixes
+
+- The Advanced settings scroll when the window is too short for them, as on small or high-DPI screens, instead of being cut off, and the mouse wheel no longer changes a setting by accident ([#84](https://github.com/treehog2/kukkiri/pull/84), thanks to @shouchidazhugan-crypto)
+- kiyo-ltx needs far less GPU memory on AMD GPUs without a memory-efficient attention in PyTorch ([#72](https://github.com/treehog2/kukkiri/issues/72))
+- When the finished file comes out without its video track, the restored video is kept and the error says where ([#71](https://github.com/treehog2/kukkiri/issues/71))
+- When a long video restored in parts stops because its output cannot be written, the error says why, and that starting it again goes on from the finished parts ([#78](https://github.com/treehog2/kukkiri/issues/78))
+
+## 0.19.3
+
+### Fixes
+
+- kiyo-ltx on smaller GPUs restores long videos in one go again, as fast as 0.19.1. To use less disk space instead (slower), set the environment variable `KUKKIRI_SPLIT` to `1` ([#69](https://github.com/treehog2/kukkiri/issues/69))
+
+## 0.19.2
+
+### New
+
+- Portable mode on Windows: with a folder named `data` in the install folder, kukkiri keeps its settings, logs and temporary files there, so it can run from an external drive. [How to set it up](https://github.com/treehog2/kukkiri/blob/main/docs/windows.md#portable-mode) ([#57](https://github.com/treehog2/kukkiri/issues/57))
+- AMD: the Radeon 8060S / 8050S of Ryzen AI Max processors, and, untested, the RX 7600 and the graphics of other recent Ryzen processors (890M / 880M, 860M / 840M, 780M / 760M) ([#54](https://github.com/treehog2/kukkiri/issues/54)). AMD users download the full installer once for this update
+
+### Improvements
+
+- kiyo-ltx runs in one pass on 12 GB GPUs up to 1080p and on 16 GB GPUs above it: 12 to 32 % faster, and Watch works during the restore. If other programs leave too little GPU memory, it carries on in three passes by itself ([#59](https://github.com/treehog2/kukkiri/issues/59))
+- kiyo-ltx in passes (on smaller GPUs) restores videos of 45 minutes or more in 30-minute parts: temporary files take about 11 GB for most videos instead of 22 GB per hour of video, and an interrupted restore resumes. NVIDIA only ([#66](https://github.com/treehog2/kukkiri/issues/66))
+
+### Fixes
+
+- kiyo-v4 no longer runs out of GPU memory on GPUs with 12 to 16 GB, and is faster there ([#59](https://github.com/treehog2/kukkiri/issues/59))
+- Temporary files left behind by a stopped or crashed restore are deleted when the next restore starts ([#55](https://github.com/treehog2/kukkiri/issues/55))
+- The harmless `[Torch-TensorRT] - WARNING The logger passed into createInferRuntime` message is gone ([#61](https://github.com/treehog2/kukkiri/issues/61))
+
 ## 0.19.1
 
 ### Fixes

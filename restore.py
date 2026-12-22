@@ -4,8 +4,8 @@
     restore.py --src /19x/Videos/jpn-subtitle/_FAX/FAX-472.mp4
     restore.py --src /19x/Videos/jpn-subtitle/_FAX           (every video in the folder, one after another)
 
-runs   .venv/bin/kukkiri restore /19x/Videos/jpn-subtitle/_FAX/FAX-472.mp4 -o "[LTX]FAX-472.mp4" --model kiyo-ltx-v1.2 \
-       --codec hevc
+runs   KUKKIRI_WATCHABLE=1 .venv/bin/kukkiri restore /19x/Videos/jpn-subtitle/_FAX/FAX-472.mp4 -o "[LTX]FAX-472.mp4" \
+       --model kiyo-ltx-v1.2 --codec hevc
 in the current folder; if the result's length (mediainfo) is within 5 s of the source's, copies it to
 /19x/Videos/jpn-subtitle-ltx/_FAX/[LTX]FAX-472.mp4 (or to --dest) and deletes the local copy; otherwise
 reports the failure and deletes the result. On success the source then moves to
@@ -30,6 +30,7 @@ ORI = "ori"  # originals go to /{top folder}/ori/{series}/
 SUBTITLE_EXTS = {".srt", ".smi"}  # moved to ori along with the source
 VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v", ".ts", ".webm"}
 EXTRA_ARGS = ["--codec", "hevc"]  # always passed to kukkiri restore; it keeps embedded subtitles by itself
+EXTRA_ENV = {"KUKKIRI_WATCHABLE": "1"}  # a keyframe every 2 s instead of 4, so players seek faster
 KUKKIRI = Path(__file__).resolve().parent / ".venv" / "bin" / "kukkiri"
 
 
@@ -80,9 +81,9 @@ def restore_one(src: Path, dest: Path | None, model: str, tag: str) -> bool:
     dest = dest or DEST_ROOT / src.parent.name / name
 
     cmd = [str(KUKKIRI), "restore", str(src), "-o", name, "--model", model, *EXTRA_ARGS]
-    print("$ " + " ".join(cmd), flush=True)
+    print("$ " + " ".join([*(f"{k}={v}" for k, v in EXTRA_ENV.items()), *cmd]), flush=True)
     # stdin off the terminal: no ffmpeg underneath can then turn the shell's echo off.
-    rc = subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode
+    rc = subprocess.run(cmd, stdin=subprocess.DEVNULL, env={**os.environ, **EXTRA_ENV}).returncode
     if rc != 0:
         return fail(f"kukkiri exited with {rc}", result)
     if not result.is_file():

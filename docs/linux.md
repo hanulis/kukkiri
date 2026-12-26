@@ -60,6 +60,10 @@ With the [comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen) package ins
 which is faster on some GPUs. The output differs very slightly. The log says `self-attention on comfy-kitchen's int8
 kernel` when they are used; `KUKKIRI_LTX_KITCHEN=0` turns them off.
 
+On an RTX 50 GPU, `KUKKIRI_LTX_NVFP4=1` also turns most of the model's weights into 4-bit ones (NVFP4) when it loads: faster,
+with less memory while restoring, and a little less exact. Nothing more is downloaded. Loading takes about 10 s longer, so it
+pays off on `--full-frame` and longer kiyo-ltx runs more than on short restores.
+
 ## Several GPUs
 
 `--gpu 1` picks one GPU (numbered as in `nvidia-smi`). `--gpus 0,1` (or `all`) restores each video split across

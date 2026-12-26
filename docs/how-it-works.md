@@ -14,6 +14,6 @@ bounded window of frames is ever held in memory, so a two-hour film needs no mor
 
 ## What a restored video records
 
-The restored video's `comment` tag says what it was restored with: the kukkiri version, the model and its settings
-(no file or folder names, nothing about your computer). To remove it:
+The restored video's `comment` tag says what it was restored with: the kukkiri version, the model and its settings,
+and the files of a custom model by file name (never a folder, nothing about your computer). To remove it:
 `ffmpeg -i in.mp4 -c copy -metadata comment= out.mp4`.

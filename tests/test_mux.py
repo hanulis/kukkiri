@@ -443,3 +443,34 @@ def test_a_stopped_live_set_is_left_open_while_a_player_reads_its_playlist(tmp_p
     mux._close_unfinished(Container(), tmp_path)
     assert playlist.read_text() == "#EXTM3U\nseg_00000.m4s\n"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["index.m3u8", "seg_00000.m4s"]
+
+
+def test_an_audio_packet_repeating_the_previous_timestamp_does_not_stop_the_mux(tmp_path):
+    import av
+
+    clean = _source(tmp_path / "clean.mp4", 4, ["-c:a", "aac"])
+    src = tmp_path / "src.mkv"
+    with av.open(str(clean)) as i, av.open(str(src), "w") as o:
+        vs, as_ = o.add_stream_from_template(i.streams.video[0]), o.add_stream_from_template(i.streams.audio[0])
+        n = 0
+        for pkt in i.demux():
+            if pkt.size == 0:
+                continue
+            is_audio = pkt.stream.type == "audio"
+            pkt.stream = as_ if is_audio else vs
+            if is_audio and n == 2:
+                o.mux(pkt)
+                twin = av.Packet(bytes(pkt))
+                twin.pts, twin.dts, twin.time_base, twin.stream = pkt.pts, pkt.dts, pkt.time_base, as_
+                o.mux(twin)
+            else:
+                o.mux(pkt)
+            n += is_audio
+    data = _raw(clean, tmp_path / "v.h264")
+    m = LiveMuxer(src, tmp_path / "o.mp4", 25.0, 4.0)
+    m.stdin.write(data)
+    m.close()
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "csv=p=0",
+                          str(tmp_path / "o.mp4")], capture_output=True, text=True, check=True).stdout.split()
+    durations = dict(line.split(",") for line in out)
+    assert abs(float(durations["video"]) - 4) < 0.1 and abs(float(durations["audio"]) - 4) < 0.1

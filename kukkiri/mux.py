@@ -6,6 +6,7 @@ import logging
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from fractions import Fraction
@@ -31,8 +32,12 @@ def fragment_idr_period(fps: float) -> int | None:
 
 def settings_text(meta: dict) -> str:
     parts = [str(meta.get("model") or "kukkiri")]
+    if meta.get("lora"):
+        parts[0] += f", own LoRA {meta['lora']}" + (f" ({meta['lora_hash']})" if meta.get("lora_hash") else "")
     if meta.get("detector"):
         parts[0] += ", own detector" if meta["detector"] == "own" else f", detector {meta['detector']}"
+    if meta.get("detector_file"):
+        parts[0] += f" {meta['detector_file']}" + (f" ({meta['detector_hash']})" if meta.get("detector_hash") else "")
     if meta.get("ltx_strength") is not None:
         parts.append(f"strength {meta['ltx_strength']:g}")
     if meta.get("sensitivity"):
@@ -192,6 +197,8 @@ class GrowingMp4:
             packets = ain.demux(*ain.streams.audio) if audio else iter(())
             pending = next(packets, None)
 
+            last_dts: dict[int, int] = {}
+
             def audio_until(t: float) -> None:
                 nonlocal pending
                 while pending is not None:
@@ -208,6 +215,12 @@ class GrowingMp4:
                     pending.pts -= shift
                     if pending.dts is not None:
                         pending.dts -= shift
+                        prev = last_dts.get(pending.stream.index)
+                        if prev is not None and pending.dts <= prev:
+                            step = prev + 1 - pending.dts
+                            pending.dts += step
+                            pending.pts += step
+                        last_dts[pending.stream.index] = pending.dts
                     mux(pending, pending.stream.index)
                     pending = next(packets, None)
 
@@ -250,6 +263,36 @@ class GrowingMp4:
         except OSError:
             pass
         self._thread.join()
+
+
+class PipedMp4:
+
+    def __init__(self, out: Path, fps: float, codec: str = "h264", ffmpeg: str = "ffmpeg"):
+        rate, stamp = exact_frame_times(fps)
+        self.error: BaseException | None = None
+        self._err = tempfile.TemporaryFile()
+        self._p = subprocess.Popen([ffmpeg, "-y", "-loglevel", "error", "-f", codec, "-r", rate, "-i", "-", "-c", "copy",
+                                    *stamp, "-f", "mp4", str(out)], stdin=subprocess.PIPE, stderr=self._err)
+        self.stdin = self._p.stdin
+
+    def close(self, stopping: bool = False, resumable: bool = False) -> None:
+        try:
+            self.stdin.close()
+        except OSError:
+            pass
+        if stopping:
+            self._p.kill()
+        if self._p.wait() != 0 and not stopping and self.error is None:
+            self._err.seek(0)
+            self.error = RuntimeError(self._err.read().decode(errors="replace")[-1000:].strip())
+
+
+def _has_av() -> bool:
+    try:
+        import av
+    except ImportError:
+        return False
+    return True
 
 
 def _has_video(path: Path) -> bool | None:
@@ -304,7 +347,10 @@ class LiveMuxer:
             except OSError as e:
                 logger.warning(f"the live stream stopped: {e!r}; the restore goes on")
                 live = None
-        self.growing = GrowingMp4(self.src, self.video_only, fps, duration_s, codec, live, sar)
+        if live or _has_av():
+            self.growing = GrowingMp4(self.src, self.video_only, fps, duration_s, codec, live, sar)
+        else:
+            self.growing = PipedMp4(self.video_only, fps, codec, ffmpeg)
         self.stdin = self.growing.stdin
 
     @staticmethod
